@@ -11,6 +11,12 @@ def load_config(path=None):
     motors = {row['id']: row for row in data['motors']}
     if set(motors) != set(range(1, 9)):
         raise ValueError('robot.json 必须定义 ID 1–8')
-    if len({row['master_id'] for row in motors.values()}) != 8:
+    master_ids = {row['master_id'] for row in motors.values()}
+    if len(master_ids) != 8:
         raise ValueError('robot.json 中 Master ID 重复')
+    # Master ID 必须与所有 ESC ID（Slave ID）不相交：冲突会让反馈帧错接到
+    # 别的电机对象，同时该电机的控制命令被静默丢弃。
+    overlap = master_ids & set(motors)
+    if overlap:
+        raise ValueError(f'robot.json 中 Master ID 与电机 ID 冲突：{sorted(overlap)}')
     return data, motors

@@ -16,6 +16,10 @@ class Approach:
     """
 
     def __init__(self, start_pose, target_pose, max_speed_deg_s=8.0, min_duration=1.0):
+        if set(start_pose) != set(target_pose):
+            raise ValueError(
+                f'Approach 的 start/target 轴集合不一致：'
+                f'start={sorted(start_pose)} target={sorted(target_pose)}')
         self.start = dict(start_pose)
         self.target = dict(target_pose)
         self.ids = tuple(start_pose)

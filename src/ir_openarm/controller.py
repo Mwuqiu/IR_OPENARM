@@ -59,8 +59,21 @@ class Controller:
         if bad:
             raise SafetyError(FaultReason.UNEXPECTED_STATE,
                               f'使能前以下轴不在线或非失能：{bad}')
-        for i in ids:
-            self.bus.enable(i)
+        enabled = []
+        try:
+            for i in ids:
+                self.bus.enable(i)
+                enabled.append(i)
+        except BaseException:
+            # 部分使能失败：回滚已使能的轴，不让任何轴挂着力矩逃逸（H4）
+            for i in reversed(enabled):
+                try:
+                    self.bus.disable(i)
+                except Exception:
+                    pass
+            self.safety.to_fault(FaultReason.UNEXPECTED_STATE)
+            self.state = ArmState.FAULT
+            raise
         time.sleep(0.05)
         post = self.read_state(ids)
         notok = [i for i in ids if post[i]['state_code'] != 1]
@@ -81,9 +94,16 @@ class Controller:
 
     def disable(self, ids=None):
         ids = ids or self.arm_ids
+        errors = []
         for i in ids:
-            self.bus.disable(i)
+            try:
+                self.bus.disable(i)
+            except Exception as exc:
+                # 单轴失能失败不中止：其余轴必须照样尝试失能（H4）
+                errors.append(f'J{i}: {exc}')
         self.state = self.safety.set_state(ArmState.DISABLED)
+        if errors:
+            raise RuntimeError(f'部分轴失能失败：{errors}；状态已置 DISABLED，请人工确认')
 
     # --- 单步命令（经限位/跳变/换算/重力补偿）---
     def command_joint(self, targets_rad, use_gravity=True):
@@ -96,11 +116,20 @@ class Controller:
                               f'命令时状态为 {self.state.value}，需 ENABLED')
         # 当前关节角（用于重力补偿）
         now = self.read_state(list(targets_rad))
-        joint_now = {i: now[i]['joint_rad'] for i in targets_rad if now[i]['online']}
+        # 目标轴掉线时 fail-fast：否则重力前馈会用旧角度计算且命令照常下发（L1）
+        offline = [i for i in targets_rad if not now[i]['online']]
+        if offline:
+            raise SafetyError(FaultReason.FEEDBACK_TIMEOUT,
+                              f'命令目标轴反馈缺失：{offline}，未下发任何命令')
+        joint_now = {i: now[i]['joint_rad'] for i in targets_rad}
         tau = self.gravity.torque(joint_now) if use_gravity else {i: 0.0 for i in targets_rad}
-        sent = {}
+        # 先整帧校验，再统一下发：任一轴被拒绝时不得有部分轴收到新目标（L3）
+        prepared = []
         for i, q_joint in targets_rad.items():
             q_motor = self.safety.validate_command(i, q_joint)   # 限位+跳变
+            prepared.append((i, q_motor))
+        sent = {}
+        for i, q_motor in prepared:
             self.bus.control_mit(i, self.kp[i], self.kd[i], q_motor, tau=tau.get(i, 0.0))
             sent[i] = q_motor
         return sent
@@ -131,23 +160,28 @@ class Controller:
             raise SafetyError(FaultReason.UNEXPECTED_STATE, '轨迹执行需先 enable')
         period = 1.0 / hz
         n = 0
-        for wp in waypoints:
-            try:
-                self.command_joint(wp, use_gravity=use_gravity)
-            except SafetyError as exc:
-                self.estop(exc.reason)
-                return n, exc.reason
-            # 推进仿真（SimBus 有 step；实机无，靠真实时间）
-            step = getattr(self.bus, 'step', None)
-            if step:
-                step(max(1, int(period / self.bus.model.opt.timestep)))
-            reason = self.check(wp)
-            if reason is not None:
-                return n, reason
-            if step is None:
-                time.sleep(period)
-            n += 1
-        return n, None
+        try:
+            for wp in waypoints:
+                try:
+                    self.command_joint(wp, use_gravity=use_gravity)
+                except SafetyError as exc:
+                    self.estop(exc.reason)
+                    return n, exc.reason
+                # 推进仿真（SimBus 有 step；实机无，靠真实时间）
+                step = getattr(self.bus, 'step', None)
+                if step:
+                    step(max(1, int(period / self.bus.model.opt.timestep)))
+                reason = self.check(wp)
+                if reason is not None:
+                    return n, reason
+                if step is None:
+                    time.sleep(period)
+                n += 1
+            return n, None
+        except BaseException:
+            # 串口异常/键盘中断等任何逃逸：先 estop 卸力矩，再上报（H2）
+            self.estop(FaultReason.UNEXPECTED_STATE)
+            raise
 
     # --- 故障与急停 ---
     def estop(self, reason=None):

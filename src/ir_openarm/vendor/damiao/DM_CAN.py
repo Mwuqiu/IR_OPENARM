@@ -107,6 +107,9 @@ class MotorControl:
         :param serial_device: serial object 串口对象
         """
         self.serial_ = serial_device
+        # 发送帧缓冲区必须是实例属性：类属性会让同一进程内多个总线实例
+        # （左/右臂）共享同一可变缓冲区，一旦并发发送就可能交叉污染帧内容。
+        self.send_data_frame = MotorControl.send_data_frame.copy()
         self.motors_map = dict()
         self.data_save = bytes()  # save data
         if self.serial_.is_open:  # open the serial port

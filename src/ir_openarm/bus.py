@@ -40,6 +40,7 @@ class OpenArmBus:
         self.motors = {}
         self.known = {}
         self.last_discovery = {}
+        self._enabled_ids = set()
         self.status_poll_interval_s = status_poll_interval_s
 
     @property
@@ -65,6 +66,12 @@ class OpenArmBus:
         return self
 
     def __exit__(self, exc_type, exc, traceback):
+        # 异常退出上下文时电机不能挂着使能：best-effort 失能残留轴（M2）
+        for motor_id in list(self._enabled_ids):
+            try:
+                self.controller.disable(self.motors[motor_id])
+            except Exception:
+                pass
         if self.device is not None and self.device.is_open:
             self.device.close()
 
@@ -82,7 +89,8 @@ class OpenArmBus:
     def read_param(self, motor_id, register, attempts=None):
         if register not in (DM_variable.ESC_ID, DM_variable.MST_ID,
                             DM_variable.PMAX, DM_variable.VMAX,
-                            DM_variable.TMAX, DM_variable.CTRL_MODE):
+                            DM_variable.TMAX, DM_variable.CTRL_MODE,
+                            DM_variable.TIMEOUT):
             raise ValueError('此适配层只开放必要的只读参数')
         motor = self._motor(motor_id)
         for _ in range(attempts or self.retries):
@@ -214,9 +222,11 @@ class OpenArmBus:
     def enable(self, motor_id):
         self.require_model(motor_id)
         self.controller.enable(self._motor(motor_id))
+        self._enabled_ids.add(motor_id)
 
     def disable(self, motor_id):
         self.controller.disable(self._motor(motor_id))
+        self._enabled_ids.discard(motor_id)
 
     def set_zero(self, motor_id):
         self.controller.set_zero_position(self._motor(motor_id))
@@ -226,3 +236,20 @@ class OpenArmBus:
         # 默认 0.0 保持原有纯位置行为。接口与 sim.SimBus.control_mit 对齐。
         self.require_model(motor_id)
         self.controller.controlMIT(self._motor(motor_id), kp, kd, angle_rad, dq, tau)
+
+    def read_watchdog(self, motor_id):
+        """读取电机侧通信超时寄存器（DM TIMEOUT, RID 9）。"""
+        return self.read_param(motor_id, DM_variable.TIMEOUT)
+
+    def configure_watchdog(self, motor_id, value):
+        """配置电机侧通信超时（主机停止发包后电机自动卸力矩）。
+
+        这是主机死亡（kill -9/死锁）时唯一仍然生效的看门狗。寄存器单位/语义
+        以达妙固件为准，首次使用必须在台架上验证断电行为后再部署。
+        """
+        if not isinstance(value, (int, float)) or value < 0:
+            raise ValueError('watchdog 值必须为非负数')
+        ok = self.controller.change_motor_param(self._motor(motor_id), DM_variable.TIMEOUT, value)
+        if not ok:
+            raise RuntimeError(f'ID {motor_id:#x} TIMEOUT 写入未确认')
+        return self.read_watchdog(motor_id)
