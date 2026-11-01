@@ -24,3 +24,7 @@
 - 14:xx Stage A 由主代理完成并提交：src 布局、pyproject、paths.py（7 处 parents[1] 全替换）、joint/gripper ranges 入 config/、MJCF 入包数据。验证：editable install 后 config/gravity(左右臂)/joint_model/paths 全部通过，无 sys.path hack。教训：executor agent 无 bash 工具（两次验证），实现类任务应派 codex-exec-writer 或由主代理执行。
 - 14:xx Stage B 派给 codex-exec-writer 3c227868（Codex CLI 带写权限）：sim 模块提升、断反向边、mirror_process 参数化、sessions 去交互化、tests import 修复。验收含 import 无烟测试与 unittest 尾部输出。
 - 15:xx codex-exec-writer 失败：codex CLI 不在 PATH（本机只有 claude CLI）。Stage B 改派 claude-code-writer fe0b781b，任务不变。
+- 15:xx Stage B 由主代理完成（executor 无 bash、codex CLI 不存在、claude CLI 401，全部外部实现代理不可用）。
+  完成：6 个 sim 模块提升进包（全部 importer 改 ir_openarm.*）；resolve_dual_ports→ports.py、GravityDragSession→drag_session.py（根脚本留 re-export）；commissioning 纯包内 import；mirror_process 解释器参数化（IR_OPENARM_MIRROR_PYTHON/sys.executable）；IdentificationSession/collect/AutoTuneProgram 回调注入化；teach_mirror→根目录；修复替换误伤（fingerlog、autotune lambda 递归）。
+  关键发现：gravity.py/sim_bus.py 的 os.environ.setdefault('MUJOCO_GL','disable') 污染 spawn 子进程渲染（'disable' 非合法取值→gl_context 无 GLContext→AttributeError），是 test_wrist_views 在全量 discover 下失败的机制（旧仓库基线同样失败=既有 bug）。已删除，全量 433 测试仅余 1 个既有失败（readonly observer，旧仓库同样失败，observer 收到额外 webxr 键——未修复，超范围）。
+  验收：imports OK；src/ 无 sys.path.insert；433 tests / 1 pre-existing failure。
