@@ -1,0 +1,10 @@
+{
+  "width": 640,
+  "height": 480,
+  "fps": 20,
+  "cameras": {
+    "left_wrist": {"kind": "v4l2", "source": "/dev/v4l/by-id/REPLACE_LEFT_WRIST"},
+    "chest": {"kind": "v4l2", "source": "/dev/v4l/by-id/REPLACE_CHEST"},
+    "right_wrist": {"kind": "v4l2", "source": "/dev/v4l/by-id/REPLACE_RIGHT_WRIST"}
+  }
+}

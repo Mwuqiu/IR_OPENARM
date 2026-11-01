@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+logs/
+.venv-sim/
+sim/.vr-runtime/
+
+sim/.vr-real-runtime/
+config/*.local.json
+native/quest-client/Builds/
+native/quest-client/Library/
+native/quest-client/Logs/
+native/quest-client/Temp/
+native/quest-client/build.log

@@ -1,0 +1,14 @@
+{
+  "_comment": "OpenArm v2.0 官方参考数据，仅作对照基线，非本机实测值。来源 enactic/openarm_description (Apache-2.0)，assets/robot/openarm_v2.0/config/arm/。单臂 7 关节 joint1-7，第 8 电机为夹爪（本文件不含）。官方值为关节坐标系下的软限位，与本机电机坐标系存在方向/零位偏移，未建立 joint_model 前不能直接套用。effort/velocity 单位 N·m / rad·s^-1，control_gains 为官方 ros2_control 的 kp/kd，不等同 MIT 模式的 kp/kd。",
+  "source": "https://github.com/enactic/openarm_description",
+  "robot_version": "openarm_v2.0",
+  "joints": {
+    "joint1": {"motor_id": 1, "lower_rad": -1.3963, "upper_rad": 3.4907, "effort_nm": 40, "velocity_rad_s": 16.755, "axis": [0, -1, 0], "kp": 70.0, "kd": 2.75},
+    "joint2": {"motor_id": 2, "lower_rad": -0.17453, "upper_rad": 3.3161, "effort_nm": 40, "velocity_rad_s": 16.755, "axis": [-1, 0, 0], "kp": 70.0, "kd": 2.5},
+    "joint3": {"motor_id": 3, "lower_rad": -1.5708, "upper_rad": 1.5708, "effort_nm": 27, "velocity_rad_s": 5.4454, "axis": [0, 0, -1], "kp": 70.0, "kd": 2.0},
+    "joint4": {"motor_id": 4, "lower_rad": 0, "upper_rad": 2.4435, "effort_nm": 27, "velocity_rad_s": 5.4454, "axis": [0, -1, 0], "kp": 60.0, "kd": 2.0},
+    "joint5": {"motor_id": 5, "lower_rad": -1.5708, "upper_rad": 1.5708, "effort_nm": 7, "velocity_rad_s": 20.944, "axis": [0, 0, -1], "kp": 10.0, "kd": 0.7},
+    "joint6": {"motor_id": 6, "lower_rad": -0.7854, "upper_rad": 0.7854, "effort_nm": 7, "velocity_rad_s": 20.944, "axis": [0, 1, 0], "kp": 10.0, "kd": 0.6},
+    "joint7": {"motor_id": 7, "lower_rad": -1.5708, "upper_rad": 1.5708, "effort_nm": 7, "velocity_rad_s": 20.944, "axis": [1, 0, 0], "kp": 10.0, "kd": 0.5}
+  }
+}

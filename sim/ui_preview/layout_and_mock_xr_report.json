@@ -1,0 +1,9 @@
+{
+  "live_https": true,
+  "js_exceptions": [],
+  "actions_verified": [],
+  "mobile_no_horizontal_overflow": true,
+  "mock_webxr_pointer_and_trigger_routing": true,
+  "webgl_render_errors": false,
+  "physical_headset_tested": false
+}

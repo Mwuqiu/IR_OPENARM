@@ -1,0 +1,94 @@
+{
+  "model": "openarm_v2_dual.xml",
+  "task": "pick-place",
+  "startup_duration_s": 12,
+  "physics_hz": 1000,
+  "control_hz": 60,
+  "input_timeout_s": 0.3,
+  "position_scale": 1.0,
+  "max_translation_m": 0.3,
+  "max_joint_speed_rad_s": 0.8,
+  "max_joint_accel_rad_s2": 2.0,
+  "target_filter_tau_s": 0.06,
+  "gravity_scale": 1.0,
+  "kp": [
+    60,
+    70,
+    55,
+    45,
+    12,
+    12,
+    12
+  ],
+  "kd": [
+    3,
+    3.5,
+    2.5,
+    2,
+    0.7,
+    0.6,
+    0.5
+  ],
+  "home_left_rad": [
+    -0.25,
+    -0.35,
+    0,
+    1.1,
+    0,
+    -0.2,
+    0
+  ],
+  "home_right_rad": [
+    0.25,
+    0.35,
+    0,
+    1.1,
+    0,
+    0.2,
+    0
+  ],
+  "tcp_frames": {
+    "left": {
+      "position_m": [
+        -0.00143,
+        0,
+        -0.146
+      ],
+      "quaternion_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "calibrated": false,
+      "label": "model_pinch_center",
+      "model_site": "task_left_grasp"
+    },
+    "right": {
+      "position_m": [
+        -0.00143,
+        0,
+        -0.146
+      ],
+      "quaternion_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "calibrated": false,
+      "label": "model_pinch_center",
+      "model_site": "task_right_grasp"
+    }
+  },
+  "reference_mode": "calibrated",
+  "joint_velocity_feedforward": true,
+  "interaction_mode": "continuous",
+  "calibration_method": "neutral",
+  "max_target_translation_speed_m_s": 0.18,
+  "max_target_rotation_speed_rad_s": 1.5,
+  "max_target_position_error_m": 0.08,
+  "max_target_rotation_error_rad": 0.4,
+  "command_lead_rad": 0.12,
+  "gripper_torque_limit_nm": 0.6
+}

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenArm · 双臂控制台</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1017;--card:#141d29;--line:#283647;--muted:#94a5b8;--mint:#8ce5c3;--red:#ff9b97}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#eaf0f5;font:15px/1.65 system-ui,-apple-system,'PingFang SC',sans-serif}button{font:inherit;cursor:pointer}button:disabled{cursor:not-allowed;opacity:.35}button:focus-visible{outline:3px solid #8ce5c3;outline-offset:3px}[hidden]{display:none!important}main{max-width:1450px;margin:auto;padding:25px 34px 40px}.top{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:18px;gap:18px}.brand{font-size:13px;letter-spacing:3px;color:var(--mint)}h1{font-size:27px;font-weight:600;letter-spacing:1px;margin:4px 0}.sub{font-size:13px;color:var(--muted)}.tag{white-space:nowrap;display:inline-block;border:1px solid var(--line);border-radius:30px;padding:5px 12px;color:var(--muted);font-size:12px}.online{color:var(--mint);border-color:#386953}.top-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.pill{border:1px solid var(--line);border-radius:10px;background:#1a2938;color:#eaf0f5;padding:10px 17px}.pill.primary{background:var(--mint);color:#102b22;border:0}.stats{display:grid;grid-template-columns:1.2fr 1fr 1fr 1.1fr;gap:12px;margin:20px 0}.stat{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:14px 18px}.stat small{display:block;color:var(--muted);font-size:12px}.stat strong{display:block;font-size:20px;font-weight:550;margin-top:2px}.stat strong.good{color:var(--mint)}.feeds{display:grid;grid-template-columns:1fr 1.32fr 1fr;gap:12px}figure{margin:0;background:#101925;border:1px solid var(--line);border-radius:13px;overflow:hidden;min-width:0}figcaption{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;color:#d5dfe9;font-size:12px;letter-spacing:1px}figcaption span{font-size:10px;color:var(--muted)}figure img{width:100%;aspect-ratio:4/3;object-fit:contain;background:#080d13;display:block}.joints{padding:9px 13px;color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden}.section-head{display:flex;justify-content:space-between;align-items:center;margin:23px 0 12px}.section-head h2{margin:0;font-size:17px;font-weight:550}.section-head small{color:var(--muted)}.controls{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.control{border:1px solid var(--line);border-radius:12px;background:var(--card);text-align:left;padding:15px 17px;color:#eaf0f5;min-height:94px;transition:background .15s,border-color .15s}.control:hover:enabled{background:#1c2c3a;border-color:#5a8c7a}.control.active{border-color:var(--mint);background:#17312b}.control strong{display:block;font-size:16px;font-weight:550}.control small{display:block;font-size:12px;color:var(--muted);margin-top:4px}.control.danger{border-color:#69403e;color:var(--red);background:#2a1c23}.control.danger:hover:enabled{background:#49262b;border-color:var(--red)}.icon{font-family:monospace;font-size:11px;float:right;color:var(--muted)}.note{border-left:2px solid #4b6f61;margin-top:17px;padding:3px 14px;color:var(--muted);font-size:12px}.notice{display:flex;justify-content:space-between;align-items:center;gap:15px;background:#152330;border:1px solid #2c4355;border-radius:10px;padding:10px 15px;margin:12px 0;color:#b6d7e7;font-size:13px}.notice.error{color:#ffbbb8;border-color:#704442;background:#291b22}.footer{margin-top:22px;display:flex;gap:20px;justify-content:space-between;color:var(--muted);font-size:12px}#xr{display:none}#control-texture{display:none}@media(max-width:850px){main{padding:18px}.top{align-items:flex-start}.top-actions{flex-direction:column}.stats{grid-template-columns:repeat(2,1fr)}.controls{grid-template-columns:repeat(2,1fr)}.feeds{gap:5px}.joints{display:none}figcaption{padding:7px;font-size:10px}figcaption span{display:none}.section-head{display:block}}@media(max-width:480px){.top{display:block}.top-actions{flex-direction:row;margin-top:12px;justify-content:flex-start}.stat{padding:10px}.stat strong{font-size:17px}}
+</style>
+<main>
+<header class="top"><div><div class="brand">OPENARM / CONTROL ROOM · 1025-PREVIEW</div><h1>双臂控制台</h1><div class="sub" id="scene-label">正在连接 · 读取后端与场景</div></div><div class="top-actions"><span id="backend-label" class="tag">等待后端确认</span><span id="connection" class="tag">连接中</span><select id="view-mode" class="pill" aria-label="头显显示方式"><option value="passthrough">透视操作 · 看真实环境</option><option value="simulation">仿真三屏 · 沉浸 VR</option></select><button id="enter-three" class="pill primary" style="min-height:56px;font-size:18px">直接进入仿真三屏</button><button id="enter" class="pill primary" disabled>检测 WebXR…</button></div></header>
+<form id="pair-form" class="notice" hidden><label>真机配对码（本地终端显示的 6 位数字） <input id="pair-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" placeholder="000000" required style="font-size:22px;width:145px;letter-spacing:5px"></label><button class="pill" type="submit">配对连接</button><span id="pair-message" role="status">地址只需输入到 :8451。仅仿真无需配对。</span></form>
+<button id="reconnect" class="pill">重新连接</button>
+<button id="input-start" class="pill" hidden>启动手柄采集（Quest USB）</button>
+<p id="input-diagnostics" class="note" role="status" hidden></p>
+<section id="hardware-calibration" class="notice" role="status" hidden>
+<div><strong>遥操作位置校准</strong><br><span id="hardware-calibration-status">点击「VR遥操作」，面向机器人，双手放在身前静止约1秒。</span></div>
+</section>
+<section id="heading-calibration" class="notice" hidden>
+<div><strong>对齐操作者与机器人方向</strong><br><span id="calibration-status">两侧握把松开，右手放在身前，记录起点；再把右手水平向前伸15–20厘米，确认前方。</span></div>
+<button id="calibrate-start" class="pill">① 记录起点</button>
+<button id="calibrate-head" class="pill" hidden>戴头显平视采样</button>
+<button id="calibrate-finish" class="pill">② 确认前方</button>
+</section>
+<section id="preview-controls" hidden class="stat">
+<strong>先摆目标，再执行</strong><p>握把只拖动对应目标，松开后冻结；双握把松开后，右手 A 执行两个目标，B 停止。左手 X 重新采样、Y 确认或返回预览。</p>
+<p>粗亮坐标轴是目标：红 X、绿 Y、蓝 Z；短暗轴是实际末端。拖动手柄改变位置，转动手柄改变姿态。</p>
+<div id="preview-left"></div><div id="preview-right"></div><p id="preview-status" role="status"></p>
+<button id="preview_mode" class="pill">继续编辑目标 / Y</button>
+<button id="preview_reset" class="pill">目标归到当前末端</button>
+<button id="preview_execute" class="pill primary">执行双臂目标 / A</button>
+<button id="yaw_left" class="pill">映射方向 +5°</button><button id="yaw_right" class="pill">映射方向 −5°</button>
+<p class="sub">调整方向会把目标归到当前末端。执行使用平滑关节路径，末端不保证走直线；目标不可达或路径检查不通过时，两臂都不执行。</p>
+</section>
+<p id="view-help" class="note" role="status">透视使用头显自带相机，无需机器人相机。正在检测浏览器支持…</p>
+<section class="stats" aria-label="机器人状态"><div class="stat"><small>当前模式</small><strong id="mode-label">等待反馈</strong></div><div class="stat"><small>双臂执行器</small><strong id="enabled-label">—</strong></div><div class="stat"><small>重力前馈</small><strong id="gravity-label">—</strong></div><div class="stat"><small>手柄接管</small><strong id="clutch-label">等待输入</strong></div></section>
+<div id="status" class="notice" role="status">连接后显示真实仿真状态。按钮操作以服务端反馈为准。</div>
+<section class="feeds" id="camera-feeds" aria-label="三路相机" hidden><figure><figcaption>01 / 左腕相机<span>LEFT WRIST</span></figcaption><img id="preview-left_wrist" alt="左腕实时画面"><div class="joints" id="joints-left">J1 —　J2 —　J3 —　J4 —　J5 —　J6 —　J7 —</div></figure><figure><figcaption>02 / 胸前相机<span>CHEST · LIVE</span></figcaption><img id="preview-chest" alt="胸前双臂实时画面"><div class="joints" id="motion-state">等待仿真画面</div></figure><figure><figcaption>03 / 右腕相机<span>RIGHT WRIST</span></figcaption><img id="preview-right_wrist" alt="右腕实时画面"><div class="joints" id="joints-right">J1 —　J2 —　J3 —　J4 —　J5 —　J6 —　J7 —</div></figure></section>
+<div class="section-head"><h2>模式与动作</h2><small>头显内：指向按钮、扣扳机选择；校准成功后，按住内侧握把键跟随</small></div>
+<section class="controls" id="controls" aria-label="模式控制"></section>
+<div class="note" id="backend-note">模式与使能状态以连接后的服务端反馈为准。回零是运动至零位，不会重设编码器零点。</div>
+<p id="task-help" hidden class="note">桌面任务：将橙色方块放入蓝色篮子。双指接触后辅助夹持；A / X 或“重置方块”重新开始。该场景禁用回零。</p>
+<footer class="footer"><span id="operation-help">握把：对应臂跟随 / 松开保持　·　扳机：逐渐张开夹爪</span><span>主体碰撞未启用 · 功能以当前场景与模式为准</span></footer>
+</main><canvas id="xr"></canvas><canvas id="control-texture" width="1600" height="620"></canvas>
+<script src="/vr_panel.js"></script><script src="/vr.js"></script></html>

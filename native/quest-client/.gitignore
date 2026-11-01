@@ -1,0 +1,9 @@
+Library/
+Temp/
+Obj/
+Logs/
+UserSettings/
+Builds/
+*.log
+connection.json
+*.keystore

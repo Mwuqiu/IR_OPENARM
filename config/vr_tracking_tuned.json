@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "name": "empty_arm_tracking_20261028",
+  "hardware_overrides": {
+    "kp": [
+      120.0,
+      120.0,
+      120.0,
+      120.0,
+      35.0,
+      35.0,
+      35.0
+    ],
+    "kd": [
+      4.5,
+      4.5,
+      4.0,
+      4.5,
+      1.8,
+      1.8,
+      1.6
+    ],
+    "requested_hz": 60,
+    "target_speed_rad_s": 0.08,
+    "target_accel_rad_s2": 0.2,
+    "actual_speed_limit_rad_s": 0.6,
+    "hard_actual_speed_limit_rad_s": 0.8
+  },
+  "status_poll_interval_s": 0.0005,
+  "velocity_scale_rad_s": 0.005,
+  "continuous_velocity_feedforward": true,
+  "bands_nm": {
+    "left": [
+      0.7603345321568091,
+      0.686486539859597,
+      0.9238474581309841,
+      1.2441709735880138,
+      0.18091195385136905,
+      0.2861126236119731,
+      0.12829884208247966
+    ],
+    "right": [
+      1.1515001505471347,
+      0.56478643186172,
+      0.9068461947848054,
+      1.2260186023297437,
+      0.1633645506246344,
+      0.2558994843149278,
+      0.13068418965005213
+    ]
+  },
+  "evidence": "logs/autonomous_friction_tune/20261028_141757_243516/trial_2_strength_1.0; independent validation in same session",
+  "scope": "Empty-arm VR introductory trial; fixed ready-pose bias excluded; full torque/freshness/range/IK guards retained."
+}

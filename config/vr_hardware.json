@@ -1,0 +1,62 @@
+{
+  "kp": [
+    24,
+    30,
+    24,
+    24,
+    7.8,
+    7.8,
+    6.5
+  ],
+  "kd": [
+    1.5,
+    1.8,
+    1.2,
+    1.5,
+    0.6,
+    0.6,
+    0.5
+  ],
+  "target_speed_rad_s": 0.25,
+  "target_accel_rad_s2": 0.5,
+  "actual_speed_limit_rad_s": 1.2,
+  "tracking_error_rad": 0.15,
+  "max_translation_m": 0.1,
+  "input_timeout_s": 0.3,
+  "connection_timeout_s": 0.8,
+  "ramp_s": 3.0,
+  "transition_min_s": 12.0,
+  "settle_timeout_s": 5.0,
+  "max_cycle_s": 0.2,
+  "requested_hz": 30,
+  "max_target_position_error_m": 0.05,
+  "max_target_rotation_error_rad": 0.45,
+  "max_target_rotation_speed_rad_s": 1.0,
+  "max_target_translation_speed_m_s": 0.15,
+  "command_lead_rad": 0.08,
+  "position_gravity_scales": {
+    "left": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "right": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "joint_velocity_feedforward": true,
+  "pause_outside_workspace": true,
+  "max_ik_position_error_m": 0.01,
+  "max_ik_rotation_error_rad": 0.15,
+  "initial_recovery_margin_rad": 0.035
+}

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>双臂轨迹 · 仿真预览</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;background:#0b1420;color:#eaf2fb}*{box-sizing:border-box}body{margin:0 auto;max-width:1540px;padding:28px}h1{font-size:28px;margin:0 0 10px}p{color:#a9bdd2;line-height:1.6}header{display:flex;justify-content:space-between;align-items:center;gap:18px}.badge{background:#17364a;border:1px solid #2b6076;padding:9px 15px;border-radius:22px;white-space:nowrap}video{width:100%;background:#111e2c;border:1px solid #2a4056;border-radius:14px;margin-top:16px}.controls{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:16px 0}button,select{font:inherit;color:inherit;background:#172a3e;border:1px solid #35516c;border-radius:8px;padding:10px 14px;cursor:pointer}button:hover,button.active{background:#235777;border-color:#77d8ff}#title{font-size:21px;margin:16px 0 6px}#stats{color:#a9c8df;min-height:24px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:14px 0 26px}.card{text-align:left;min-height:88px;display:flex;flex-direction:column;gap:10px}.card small{color:#a3c8df}.card.rejected{background:#291e23;border-color:#744149}.card.rejected small{color:#edb29b}.section-title{font-size:19px;margin-top:25px}.note{border-left:3px solid #65c7ee;padding-left:12px}a{color:#78ceff}#blocked{display:none;background:#301e25;padding:22px;border-radius:12px;line-height:1.9}.legend{font-size:14px}input{accent-color:#63ccf3}@media(max-width:850px){body{padding:16px}.grid{grid-template-columns:repeat(2,1fr)}header{display:block}.badge{display:inline-block;margin-top:10px}}
+</style>
+<header><div><h1>双臂轨迹 · 仿真预览</h1><p>摆动、抬升、伸缩、组合运动。按原定速度播放，可暂停、拖动和逐条切换。</p></div><span class="badge">28 条动作 · 56 次仿真对照</span></header>
+<div class="note"><p>画面从左到右：<b>规划目标 → 关节伺服反馈 → 经 IK 控制的反馈</b>。蓝色是左臂，橙色是右臂，细线是完整目标路径。这里回放已保存的仿真结果，尚非真机实测。</p></div>
+<div id="title"></div><div id="stats"></div>
+<video id="video" controls playsinline muted autoplay preload="metadata"></video><div id="blocked"></div>
+<div class="controls"><button id="prev">上一条</button><button id="play">播放 / 暂停</button><button id="next">下一条</button><label><input id="autonext" type="checkbox" checked> 连续播放全部 28 条</label><label>速度 <select id="rate"><option value="0.5">0.5×</option><option value="1" selected>1× 原速</option><option value="2">2×</option></select></label><span id="position"></span></div>
+<p class="legend">每条从准备姿态开始，平滑往返后回到起点，保持约 2 秒。切换视频会重新开始该条；不表示轨迹之间存在过渡动作。小幅、正常、大幅是相对幅度档位；动作名称沿用原计划，末端通常沿弧线运动。</p>
+<div id="catalog"></div>
+<p>预检拒绝的 8 条保留在列表中，点击可查看原因；它们没有动态跟踪视频。数据来源：tracking_probe_ready_20261026，关节与 IK 两层各 28 次。</p>
+<script>
+const cases=__CASES_JSON__;
+const stages={check:'小幅检查 · 35%',normal:'正常幅度 · 65%',wide:'大幅度 · 100%'};
+const video=document.querySelector('#video'),accepted=cases.filter(c=>c.accepted);let current=accepted[0];
+const $=id=>document.getElementById(id);
+for(const [stage,label] of Object.entries(stages)){
+ const title=document.createElement('h2');title.className='section-title';title.textContent=label;$('catalog').append(title);
+ const grid=document.createElement('div');grid.className='grid';$('catalog').append(grid);
+ for(const c of cases.filter(c=>c.stage===stage)){
+  const b=document.createElement('button');b.className='card'+(c.accepted?'':' rejected');b.dataset.id=c.id;
+  const title=document.createElement('span');title.textContent=c.title;const info=document.createElement('small');
+  info.textContent=c.accepted?`${c.duration.toFixed(1)} 秒 · 峰速 ${c.speed.toFixed(1)} cm/s`:'预检拒绝 · 点击查看原因';
+  b.append(title,info);b.onclick=()=>select(c);grid.append(b);
+ }
+}
+function select(c){
+ current=c;video.pause();$('title').textContent=`${stages[c.stage]} / ${c.title}`;
+ document.querySelectorAll('.card').forEach(b=>b.classList.toggle('active',b.dataset.id===c.id));
+ $('blocked').style.display=c.accepted?'none':'block';video.style.display=c.accepted?'block':'none';
+ $('play').disabled=!c.accepted;
+ if(c.accepted){
+  $('stats').textContent=`最大离起点位移 ${c.excursion.toFixed(1)} cm · 末端误差 p95：关节 ${c.joint.toFixed(2)} mm / IK ${c.cartesian.toFixed(2)} mm`;
+  video.src=c.id+'.mp4';video.poster=c.id+'.jpg';video.playbackRate=Number($('rate').value);video.play().catch(()=>{});
+  $('position').textContent=`${accepted.indexOf(c)+1} / ${accepted.length}`;
+ }else{
+  const reasons=c.reasons.map(r=>r.includes('clearance')?`模型最小间距 ${c.gap.toFixed(1)} mm，低于 20 mm 门槛。`:r.includes('displacement')?`末端离起点最大位移 ${c.excursion.toFixed(1)} cm，超过 19 cm 门槛。`:r);
+  $('stats').textContent='这条候选轨迹未通过预检，没有执行动态跟踪仿真。';$('blocked').textContent=reasons.join(' ');$('position').textContent='未执行';video.removeAttribute('src');video.load();
+ }
+}
+function next(delta){const i=accepted.indexOf(current);select(accepted[(i+delta+accepted.length)%accepted.length]);}
+$('prev').onclick=()=>next(-1);$('next').onclick=()=>next(1);$('play').onclick=()=>video.paused?video.play():video.pause();
+$('rate').onchange=()=>video.playbackRate=Number($('rate').value);
+video.onended=()=>{if($('autonext').checked&&accepted.indexOf(current)<accepted.length-1)next(1);};
+video.onerror=()=>{if(current.accepted)$('stats').textContent='视频加载失败，请通过本地预览服务打开此页面。';};
+select(current);
+</script></html>

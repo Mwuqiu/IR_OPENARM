@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "name": "empty_arm_responsive_sim_20261028",
+  "hardware_overrides": {
+    "kp": [
+      120.0,
+      120.0,
+      120.0,
+      120.0,
+      35.0,
+      35.0,
+      35.0
+    ],
+    "kd": [
+      4.5,
+      4.5,
+      4.0,
+      4.5,
+      1.8,
+      1.8,
+      1.6
+    ],
+    "requested_hz": 60,
+    "target_speed_rad_s": 0.35,
+    "target_accel_rad_s2": 0.8,
+    "actual_speed_limit_rad_s": 0.6,
+    "max_translation_m": 0.2,
+    "target_filter_tau_s": 0.03,
+    "joint_limit_braking_margin_rad": 0.015,
+    "hard_actual_speed_limit_rad_s": 0.8
+  },
+  "status_poll_interval_s": 0.0005,
+  "velocity_scale_rad_s": 0.005,
+  "continuous_velocity_feedforward": true,
+  "bands_nm": {
+    "left": [
+      0.7603345321568091,
+      0.686486539859597,
+      0.9238474581309841,
+      1.2441709735880138,
+      0.18091195385136905,
+      0.2861126236119731,
+      0.12829884208247966
+    ],
+    "right": [
+      1.1515001505471347,
+      0.56478643186172,
+      0.9068461947848054,
+      1.2260186023297437,
+      0.1633645506246344,
+      0.2558994843149278,
+      0.13068418965005213
+    ]
+  },
+  "evidence": "logs/vr_response_tuning/20261028_offline/braking_verification/results.json",
+  "scope": "Empty arms only. Offline candidate, not hardware validated. Explicit --responsive-tracking plus local authorization required for a future attended trial.",
+  "validation": "simulation_only"
+}

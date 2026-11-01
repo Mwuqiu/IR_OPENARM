@@ -1,0 +1,18 @@
+{
+  "live_https": true,
+  "js_exceptions": [],
+  "actions_verified": [
+    "gravity",
+    "hold",
+    "zero",
+    "hold",
+    "ready",
+    "vr",
+    "disable",
+    "enable",
+    "vr"
+  ],
+  "mobile_no_horizontal_overflow": true,
+  "headset_canvas_rendered": true,
+  "physical_headset_tested": false
+}

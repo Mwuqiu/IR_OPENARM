@@ -1,0 +1,11 @@
+{
+  "default": "openarm",
+  "devices": {
+    "openarm": {
+      "vid": 11912,
+      "pid": 17923,
+      "serial_number": "00000000050C",
+      "description": "当前 OpenArm 左臂 USB-CAN"
+    }
+  }
+}

@@ -1,0 +1,584 @@
+"""Single-thread dual CAN owner. MuJoCo supplies kinematics, never physics output.
+
+The web server queues input only. Every hardware write is performed here, with
+whole-frame validation, explicit local authorization and best-effort dual cleanup.
+"""
+from collections import deque
+import math
+import time
+import mujoco
+import numpy as np
+from .identification import IDS
+from .safety import ArmState
+from .vr_gripper import VRGrippers
+from .effort_limit import saturate
+
+SIDES=('left','right')
+
+
+from input_batch import coalesce_inputs
+
+
+class HardwareStop(RuntimeError):
+    pass
+
+
+def validate_config(c):
+    for key in ('pause_outside_workspace',):
+        if key in c and type(c[key]) is not bool:raise ValueError(f'invalid {key}')
+    for key,lo,hi in (('max_ik_position_error_m',.002,.02),('max_ik_rotation_error_rad',.03,.3),
+                      ('initial_recovery_margin_rad',0.,.035)):
+        if key in c and (type(c[key]) not in (float,int) or not math.isfinite(c[key]) or not lo<=c[key]<=hi):
+            raise ValueError(f'invalid {key}')
+    if 'hard_actual_speed_limit_rad_s' in c and (type(c['hard_actual_speed_limit_rad_s']) not in (int,float)
+        or not math.isfinite(c['hard_actual_speed_limit_rad_s'])
+        or not c['actual_speed_limit_rad_s']<c['hard_actual_speed_limit_rad_s']<=.8):
+        raise ValueError('invalid hard_actual_speed_limit_rad_s')
+    if 'target_filter_tau_s' in c and (type(c['target_filter_tau_s']) not in (int,float)
+        or not math.isfinite(c['target_filter_tau_s']) or not .015<=c['target_filter_tau_s']<=.15):
+        raise ValueError('invalid target_filter_tau_s')
+    if 'joint_limit_braking_margin_rad' in c and (type(c['joint_limit_braking_margin_rad']) not in (int,float)
+        or not math.isfinite(c['joint_limit_braking_margin_rad']) or not .01<=c['joint_limit_braking_margin_rad']<=.03):
+        raise ValueError('invalid joint_limit_braking_margin_rad')
+    if 'joint_velocity_feedforward' in c and type(c['joint_velocity_feedforward']) is not bool:
+        raise ValueError('joint_velocity_feedforward must be boolean')
+    if 'position_gravity_scales' in c:
+        scales=c['position_gravity_scales']
+        if not isinstance(scales,dict) or set(scales)!=set(SIDES):
+            raise ValueError('position_gravity_scales requires both arms')
+        for values in scales.values():
+            v=np.asarray(values,dtype=float)
+            if v.shape!=(7,) or not np.isfinite(v).all() or np.any(v<=0) or np.any(v>1.2):
+                raise ValueError('invalid position_gravity_scales')
+    for key,maximum in (('max_target_position_error_m',.1),('max_target_rotation_error_rad',.8),
+                        ('max_target_rotation_speed_rad_s',2.),('max_target_translation_speed_m_s',.3),
+                        ('command_lead_rad',.1)):
+        if key in c and (not isinstance(c[key],(float,int)) or not math.isfinite(c[key]) or not 0<c[key]<=maximum):
+            raise ValueError(f'invalid {key}')
+    if 'command_lead_rad' in c and c['command_lead_rad']>=c['tracking_error_rad']:
+        raise ValueError('command lead must be below hard tracking error')
+    for key in ('kp','kd'):
+        v=np.asarray(c[key],dtype=float)
+        if v.shape!=(7,) or not np.isfinite(v).all() or np.any(v<=0) or np.any(v>(150 if key=='kp' else 5)):
+            raise ValueError(f'invalid hardware {key}')
+    for key in ('target_speed_rad_s','target_accel_rad_s2','actual_speed_limit_rad_s',
+                'tracking_error_rad','max_translation_m','input_timeout_s','connection_timeout_s',
+                'ramp_s','transition_min_s','settle_timeout_s','max_cycle_s','requested_hz'):
+        if not isinstance(c[key],(float,int)) or not math.isfinite(c[key]) or c[key]<=0:
+            raise ValueError(f'invalid {key}')
+    if (c['target_speed_rad_s']>.5 or c['target_accel_rad_s2']>1 or c['tracking_error_rad']>.2
+        or c['max_translation_m']>.2 or c['max_cycle_s']>.2 or c['requested_hz']>60
+        or c['input_timeout_s']>.3 or c['connection_timeout_s']>1 or c['ramp_s']<3):
+        raise ValueError('hardware configuration exceeds commissioning bounds')
+    return c
+
+
+class DualHardwareVR:
+    def __init__(self, sessions, kinematics, config, log=None):
+        validate_config(config)
+        if set(sessions)!=set(SIDES):raise ValueError('requires two arm sessions')
+        self.sessions,self.sim,self.config=sessions,kinematics,config
+        self.log=log or (lambda row:None)
+        self.grippers=VRGrippers(sessions,config['grippers']) if config.get('grippers') else None
+        self.authorized=False
+        self.fault=None
+        self.motion_inhibit=None
+        self.speed_pauses={}
+        self.enabled=False
+        self.disable_confirmed=False
+        self.last_disable_errors=[]
+        self.effort_started={}
+        self.effort_warnings=[]
+        self.frames={}
+        self.last_rows={}
+        self.last_action=None
+        self.actions=deque(maxlen=128)
+        self.last_tick=None
+        self.last_packet=None
+        self.enable_time=None
+        self.position_ramp=None
+        self.transition=None
+        self.sim.startup=None
+        self.sim.mode='disabled'
+        self.sim.config.update(max_joint_speed_rad_s=config['target_speed_rad_s'],
+            max_joint_accel_rad_s2=config['target_accel_rad_s2'],
+            max_translation_m=config['max_translation_m'],input_timeout_s=config['input_timeout_s'])
+        self.previous={}
+        self.timing={}
+        self.last_mirror_feedback=-math.inf
+        for key in ('max_target_position_error_m','max_target_rotation_error_rad',
+                    'max_target_rotation_speed_rad_s','max_target_translation_speed_m_s','command_lead_rad',
+                    'joint_velocity_feedforward','target_filter_tau_s','joint_limit_braking_margin_rad',
+                    'pause_outside_workspace','max_ik_position_error_m','max_ik_rotation_error_rad'):
+            if key in config:self.sim.config[key]=config[key]
+        self.interrupt=lambda:False
+        for side,s in sessions.items():
+            if s.config['side']!=side or s.limit_policy!='warn':
+                raise ValueError('requires matching warning-only gravity sessions')
+            # Physical ranges and maps belong to their own side; never substitute
+            # nominal simulation limits for measured hardware working intervals.
+            a=self.sim.arms[side]
+            a['limits']=np.array([[s.model[i].lower_rad+s.safety.limit_margin_rad,
+                                   s.model[i].upper_rad-s.safety.limit_margin_rad] for i in IDS])
+            if np.any(a['limits'][:,1]-a['limits'][:,0]<.03):raise ValueError('hardware working interval too narrow')
+
+    def event(self,kind,**kwargs):
+        self.log({'kind':kind,'monotonic_s':time.monotonic(),**kwargs})
+
+    def synchronize(self,frames):
+        self.frames=frames
+        for side,a in self.sim.arms.items():
+            self.sim.data.qpos[a['q']]=[frames[side][i]['q_rad'] for i in IDS]
+            self.sim.data.qvel[a['dof']]=[frames[side][i]['dq_rad_s'] for i in IDS]
+        mujoco.mj_forward(self.sim.model,self.sim.data)
+
+    def read(self,expected):
+        frames={}
+        for side in SIDES:
+            try:frames[side]=self.sessions[side].read_frame(expected)
+            except (RuntimeError,ValueError) as exc:
+                raise RuntimeError(f'{side}: {exc}') from exc
+        if self.grippers:
+            for side in SIDES:self.grippers.read_side(side,expected)
+        self.synchronize(frames)
+        return frames
+
+    def preflight(self):
+        frames={side:self.sessions[side].preflight() for side in SIDES}
+        self.synchronize(frames)
+        if self.grippers:self.grippers.preflight()
+        self.sim.release()
+        self.disable_confirmed=True
+        self.event('preflight',frames=frames)
+        return frames
+
+    def authorize(self):
+        # Only the local CLI calls this after Enter + countdown.
+        self.authorized=True
+        self.event('local_authorization')
+
+    def reset_targets(self):
+        self.transition=None
+        self.speed_pauses.clear()
+        if self.grippers:self.grippers.capture()
+        self.sim.release()
+        self.previous={side:a['command'].copy() for side,a in self.sim.arms.items()}
+
+    def disable(self,reason='operator',fault=False):
+        # Disable EVERY joint before doing any readback, even on partial enable.
+        errors=[]
+        self.enabled=False
+        self.sim.mode='disabled'
+        self.reset_targets()
+        self.effort_started.clear();self.effort_warnings=[]
+        for side in SIDES:
+            for i in (*IDS,8) if self.grippers else IDS:
+                try:self.sessions[side].bus.disable(i)
+                except Exception as exc:errors.append(f'{side} J{i}: {exc}')
+        disabled={}
+        for side in SIDES:
+            s=self.sessions[side]
+            try:
+                frame=s.read_frame(0)
+                if self.grippers:self.grippers.read_side(side,0,validate_motion=False)
+                disabled[side]=frame
+                s.state=s.safety.set_state(ArmState.DISABLED)
+            except Exception as exc:errors.append(f'{side} readback: {exc}')
+        self.disable_confirmed=len(disabled)==2
+        self.last_disable_errors=errors
+        if self.disable_confirmed:self.synchronize(disabled)
+        # Latch the original cause; post-stop/coasting readback failures are
+        # recorded separately and cannot replace the initiating fault.
+        if (fault or not self.disable_confirmed) and self.fault is None:self.fault=reason
+        self.event('disable',reason=reason,disabled_confirmed=self.disable_confirmed,
+                   disabled_feedback=disabled,disable_errors=errors,fault=self.fault,
+                   gripper_rejected_feedback=self.grippers.rejected_feedback.copy() if self.grippers else {})
+        return self.disable_confirmed
+
+    def enable(self,now,interrupt=None):
+        if not self.authorized:raise ValueError('请先在本地终端回车确认')
+        if self.fault:raise ValueError('故障已锁定，请检查后在本地重启控制入口')
+        if self.motion_inhibit:raise ValueError('姿态到位失败，检查后须在本地重启控制入口')
+        if self.enabled:return
+        self.read(0)
+        interrupt=interrupt or self.interrupt
+        try:
+            for side in SIDES:
+                if interrupt():raise HardwareStop('stop during enable')
+                self.sessions[side].enable()
+            if self.grippers:
+                for side in SIDES:
+                    if interrupt():raise HardwareStop('stop during gripper enable')
+                    bus=self.sessions[side].bus
+                    bus.enable(8)
+                    if interrupt():raise HardwareStop('stop during gripper enable')
+                    bus.control_mit(8,0.,self.grippers.settings['kd'],self.grippers.rows[side]['angle_rad'])
+            if interrupt():raise HardwareStop('stop during enable')
+            self.read(1)
+        except HardwareStop:
+            self.disable('stop during enable')
+            return False
+        except BaseException as exc:
+            self.disable(f'partial enable: {exc}',fault=True)
+            raise
+        self.enabled=True
+        self.disable_confirmed=False
+        self.sim.mode='hold'
+        self.reset_targets()
+        # Enabling may block for feedback; ramp starts AFTER both enable checks.
+        self.enable_time=time.monotonic()
+        self.position_ramp=self.enable_time
+        self.last_tick=None
+        self.event('enable',frames=self.frames)
+        return True
+
+    def legal_pose(self,margin=True):
+        for side,s in self.sessions.items():
+            for i in IDS:
+                s.model[i].check(self.frames[side][i]['q_rad'],s.safety.limit_margin_rad if margin
+                                 else -self.config.get('initial_recovery_margin_rad',.005))
+
+    def allowed_actions(self):
+        if self.fault:return ['status','disable']
+        if not self.authorized:return ['status','disable']
+        if self.motion_inhibit:
+            return ['status','disable','hold','stop','gravity'] if self.enabled else ['status','disable']
+        if not self.enabled:return ['status','disable','enable']
+        out=['status','disable','hold','stop']
+        if self.transition is None:out+=['gravity','vr','ready','zero']
+        return out
+
+    def action(self,action,request_id=None,now=None):
+        if action=='status':return
+        if request_id is not None:
+            if not isinstance(request_id,str) or len(request_id)>128:raise ValueError('invalid request id')
+            if request_id in self.actions and action!='disable':return
+            self.actions.append(request_id)
+        now=time.monotonic() if now is None else now
+        try:
+            if action not in self.allowed_actions():raise ValueError('当前状态不允许此操作；故障须本地处理')
+            if action=='disable':
+                if not self.disable('web disable'):raise RuntimeError('未确认双臂失能')
+            elif action=='enable':self.enable(now)
+            elif action in ('hold','stop','gravity','vr'):
+                if action=='vr':
+                    if now-self.enable_time<self.config['ramp_s']:raise ValueError('请等待使能力矩渐入完成')
+                    self.legal_pose()
+                was_gravity=self.sim.mode=='gravity'
+                self.reset_targets()
+                if action=='vr':self.sim.basis=None;self.sim.session=None
+                self.sim.mode='hold' if action=='stop' else action
+                if was_gravity and action!='gravity':self.position_ramp=now
+            elif action in ('ready','zero'):
+                if now-self.enable_time<self.config['ramp_s']:raise ValueError('请等待使能力矩渐入完成')
+                self.legal_pose(margin=False)
+                if any(abs(r['dq_rad_s'])>.15 for f in self.frames.values() for r in f.values()):
+                    raise ValueError('请先保持，待双臂停稳后切换姿态')
+                targets={side:(np.zeros(7) if action=='zero' else a['home'].copy()) for side,a in self.sim.arms.items()}
+                for side,s in self.sessions.items():
+                    for i in IDS:
+                        # Model zero may be on an actual soft limit, never beyond it.
+                        s.model[i].check(targets[side][i-1],0. if action=='zero' else s.safety.limit_margin_rad)
+                before={side:np.array([self.frames[side][i]['q_rad'] for i in IDS]) for side in SIDES}
+                delta=max(float(np.max(np.abs(targets[s]-before[s]))) for s in SIDES)
+                duration=max(self.config['transition_min_s'],1.875*delta/self.config['target_speed_rad_s'],
+                             math.sqrt((10/math.sqrt(3))*delta/self.config['target_accel_rad_s2']))
+                self.reset_targets()
+                self.transition={'before':before,'after':targets,'start':now,'duration':duration,'name':action}
+                self.sim.mode='moving_'+action
+                self.position_ramp=now
+            self.last_action={'id':request_id,'action':action,'ok':True,'message':'已执行'}
+        except ValueError as exc:
+            self.last_action={'id':request_id,'action':action,'ok':False,'message':str(exc)}
+        self.event('action',result=self.last_action)
+
+    def connection_lost(self,reason='connection lost'):
+        if self.enabled:
+            self.action('hold')
+            self.event('input_lost',reason=reason)
+
+    def ramp(self,now,start):
+        return .5*(1-math.cos(math.pi*min(1.,max(0.,(now-start)/self.config['ramp_s']))))
+
+    def position_frame(self,side,now,dt):
+        s=self.sessions[side];a=self.sim.arms[side];frame=self.frames[side]
+        g=s.gravity.torque({i:r['q_rad'] for i,r in frame.items()})
+        ramp=self.ramp(now,self.enable_time)
+        stiffness=self.ramp(now,self.position_ramp)
+        # Drag intentionally uses partial compensation. Position holding needs
+        # its own feedforward calibration; do not inherit drag tuning blindly.
+        scales=self.config.get('position_gravity_scales',{}).get(side,
+            s.config.get('gravity_scales',[s.config['gravity_scale']]*7))
+        drag_scales=s.config.get('gravity_scales',[s.config['gravity_scale']]*7)
+        pending,rows=[],{}
+        for i in IDS:
+            row,spec=frame[i],s.model[i]
+            q=float(a['command'][i-1]);v=float(a['velocity'][i-1])
+            values=[q,v,g[i],row['q_rad'],row['dq_rad_s'],row['torque_feedback_nm'],row['feedback_monotonic_s']]
+            if not all(math.isfinite(x) for x in values):raise RuntimeError(f'{side} J{i}: invalid frame')
+            if row['state_code']!=1 or time.monotonic()-row['feedback_monotonic_s']>s.config['max_feedback_age_s']:
+                raise RuntimeError(f'{side} J{i}: invalid/stale motor state')
+            # Hold may capture an out-of-workspace measured pose. It never
+            # commands a return or allows further positional travel outside it.
+            if self.sim.mode!='hold':
+                margin=0. if self.sim.mode=='moving_zero' else s.safety.limit_margin_rad
+                if self.sim.mode=='moving_ready':margin=0. # zero-to-ready may start on the stop
+                if self.transition:
+                    initial=self.transition['before'][side][i-1]
+                    if q<min(spec.lower_rad,initial)-1e-9 or q>max(spec.upper_rad,initial)+1e-9:
+                        raise RuntimeError(f'{side} J{i}: transition outside working interval')
+                elif not (self.sim.mode=='vr'
+                          and min(spec.lower_rad+margin,self.previous[side][i-1])-1e-10<=q
+                          <=max(spec.upper_rad-margin,self.previous[side][i-1])+1e-10):
+                    spec.check(q,margin)
+            motor_q=spec.joint_to_motor(q)
+            if abs(motor_q)>12.5 or abs(v)>self.config['target_speed_rad_s']+1e-9:
+                raise RuntimeError(f'{side} J{i}: motor field/target velocity outside bounds')
+            if abs(q-self.previous[side][i-1])>max(.001,self.config['target_speed_rad_s']*dt*1.05):
+                raise RuntimeError(f'{side} J{i}: command jump')
+            if abs(q-row['q_rad'])>self.config['tracking_error_rad']:
+                raise RuntimeError(f'{side} J{i}: tracking error')
+            speed_limit=self.config['actual_speed_limit_rad_s']
+            if side in self.speed_pauses:speed_limit=self.config.get('hard_actual_speed_limit_rad_s',speed_limit)
+            if abs(row['dq_rad_s'])>speed_limit:
+                raise RuntimeError(f'{side} J{i}: actual speed exceeded in position mode')
+            kp=float(self.config['kp'][i-1])*stiffness
+            kd=float(self.config['kd'][i-1])
+            # Blend when switching out of gravity drag; no instantaneous
+            # increase from partial drag compensation to position holding.
+            ff_scale=drag_scales[i-1]+stiffness*(scales[i-1]-drag_scales[i-1])
+            ff=ramp*ff_scale*g[i]
+            pd=kp*(q-row['q_rad'])+kd*(v-row['dq_rad_s'])
+            cap=s.config['torque_limit_nm'][i-1]
+            kp,kd,ff,pd,limited=saturate(kp,kd,ff,pd,cap)
+            pending.append((i,kp,kd,motor_q,v/spec.direction,ff/spec.direction))
+            rows[str(i)]={**row,'target_rad':q,'target_velocity_rad_s':v,'kp':kp,'kd':kd,
+                          'gravity_model_nm':g[i],'feedforward_nm':ff,'feedforward_scale':ff_scale,
+                          'pd_nm':pd,'command_estimate_nm':ff+pd,**limited}
+        return pending,rows
+
+    def update_speed_pauses(self,now):
+        if 'hard_actual_speed_limit_rad_s' not in self.config or self.sim.mode not in ('vr','hold'):return
+        soft=self.config['actual_speed_limit_rad_s'];hard=self.config['hard_actual_speed_limit_rad_s']
+        for side,a in self.sim.arms.items():
+            speed=max(abs(r['dq_rad_s']) for r in self.frames[side].values())
+            if speed>hard:raise RuntimeError(f'{side}: hard actual speed exceeded')
+            entry=self.speed_pauses.get(side)
+            if speed>soft:
+                if entry is None:
+                    entry={'started':now,'stable_since':None};self.speed_pauses[side]=entry
+                    self.event('tracking_paused',side=side,reason='speed',actual_speed_rad_s=speed)
+                entry['stable_since']=None
+                if now-entry['started']>.5:raise RuntimeError(f'{side}: persistent actual overspeed')
+            elif entry is not None:
+                if speed<soft*.6:
+                    if entry['stable_since'] is None:entry['stable_since']=now
+                    if now-entry['stable_since']>=.2:
+                        del self.speed_pauses[side];a['motion_block']=None
+                        self.event('tracking_resumed',side=side,reason='speed_recovered')
+                        continue
+                else:entry['stable_since']=None
+            if side in self.speed_pauses:
+                a['motion_block']={'reason':'speed','message':'速度偏高，暂停跟随并保持支撑；停稳后自动恢复。'}
+                self.sim.pause_arm(a,a['motion_block'])
+
+    def reject_invalid_vr_commands(self):
+        if self.sim.mode!='vr':return
+        for side,a in self.sim.arms.items():
+            if not np.isfinite(a['command']).all():raise RuntimeError(f'{side}: non-finite VR command')
+            s=self.sessions[side]
+            if any(not min(s.model[i].lower_rad+s.safety.limit_margin_rad,self.previous[side][i-1])-1e-10
+                   <=a['command'][i-1]<=max(s.model[i].upper_rad-s.safety.limit_margin_rad,self.previous[side][i-1])+1e-10 for i in IDS):
+                a['command']=self.previous[side].copy()
+                self.sim.pause_arm(a,{'reason':'joint_range','message':'目标超出关节工作区，保持上次有效目标；移回后继续。'})
+
+    def cycle(self,packets,now=None,interrupt=lambda:False,target_provider=None):
+        """Read -> input -> IK -> validate BOTH -> send. Faults latch until restart."""
+        now=time.monotonic() if now is None else now
+        self.interrupt=interrupt
+        try:
+            if interrupt():raise HardwareStop('web disable')
+            if self.fault and not self.enabled:
+                for p,t in packets:
+                    if isinstance(p,dict) and p.get('action')=='disable':
+                        self.action('disable',p.get('request_id'),now)
+                        break
+                return
+            if self.enabled and self.last_tick is not None and now-self.last_tick>self.config['max_cycle_s']:
+                raise RuntimeError('hardware control-cycle deadline missed')
+            period=1/self.config['requested_hz'] if self.last_tick is None else now-self.last_tick
+            dt=min(max(period,.001),.05)
+            self.last_tick=now
+            phase=time.monotonic()
+            self.read(1 if self.enabled else 0)
+            read_done=time.monotonic()
+            input_count=len(packets)
+            enable_handoff_ms=0.
+            packets=coalesce_inputs(packets)
+            fresh_pose=any(isinstance(p,dict) and 'action' not in p and now-t<=self.config['input_timeout_s'] for p,t in packets)
+            # A disable in a batch wins over all older/later enable or pose packets.
+            stops=[p for p,t in packets if isinstance(p,dict) and p.get('action')=='disable']
+            if stops:
+                p=stops[-1];self.action('disable',p.get('request_id'),now);return
+            if self.enabled and self.last_packet is not None and now-self.last_packet>self.config['connection_timeout_s']:
+                if self.sim.mode!='hold':self.connection_lost('heartbeat timeout')
+            for p,received in packets:
+                if interrupt():raise HardwareStop('web disable')
+                if p is None:
+                    self.connection_lost();continue
+                if now-received>self.config['input_timeout_s']:
+                    if isinstance(p,dict) and 'action' not in p and not fresh_pose:
+                        self.connection_lost('stale pose')
+                    continue
+                if not isinstance(p,dict) or not isinstance(p.get('session'),str):
+                    self.connection_lost('invalid packet');continue
+                self.last_packet=now
+                if 'action' in p:
+                    was_enabled=self.enabled
+                    self.action(p['action'],p.get('request_id'),now)
+                    if self.enabled and not was_enabled:
+                        # Enable performs serial enable/readback transactions,
+                        # outside the streaming control deadline. Start the first
+                        # frame with a new clock AND new enabled-state feedback.
+                        # Never reuse the pre-enable time for ramp/age checks or
+                        # replay later commands from the disabled input batch.
+                        handoff=time.monotonic()
+                        enable_handoff_ms=(handoff-now)*1000
+                        now=phase=handoff
+                        period=1/self.config['requested_hz']
+                        dt=min(max(period,.001),.05)
+                        self.last_tick=now
+                        self.last_packet=now
+                        self.read(1)
+                        read_done=time.monotonic()
+                        break
+                elif self.enabled:
+                    old_session=self.sim.session
+                    before={side:(a['engaged'],a['origin']) for side,a in self.sim.arms.items()}
+                    try:
+                        self.sim.accept(p,received)
+                        if any(before[side][0] and not a['engaged'] and not a['released']
+                               for side,a in self.sim.arms.items()):
+                            self.connection_lost('controller tracking lost')
+                        for side,a in self.sim.arms.items():
+                            if old_session!=self.sim.session or (before[side][0] and not a['engaged']) or (before[side][1] is not None and a['origin'] is None):
+                                self.previous[side]=a['command'].copy()
+                    except (ValueError,TypeError,KeyError):self.connection_lost('invalid pose')
+            if not self.enabled:
+                if now-self.last_mirror_feedback>=.1:
+                    self.event('mirror_feedback',frames=self.frames)
+                    self.last_mirror_feedback=now
+                return
+            input_done=time.monotonic()
+            # Local commissioning only: supplied by the dedicated probe CLI,
+            # never by a browser packet. All dual-frame guards below still apply.
+            if target_provider is not None:
+                if not self.authorized or self.sim.mode not in ('probe','vr'):
+                    raise RuntimeError('probe target provider requires authorized probe/VR mode')
+                target_provider(self,now,dt)
+            if self.sim.mode=='vr' and any(a['engaged'] or a.get('trigger_input_valid') for a in self.sim.arms.values()) and now-self.sim.last_receive>self.config['input_timeout_s']:
+                self.connection_lost('pose timeout')
+            self.update_speed_pauses(now)
+            if self.transition:
+                tr=self.transition;u=min(1.,max(0.,(now-tr['start'])/tr['duration']))
+                h=10*u**3-15*u**4+6*u**5
+                dh=(30*u**2-60*u**3+30*u**4)/tr['duration']
+                for side,a in self.sim.arms.items():
+                    delta=tr['after'][side]-tr['before'][side]
+                    a['command']=tr['before'][side]+h*delta;a['velocity']=dh*delta
+                if u>=1:
+                    settled=all(abs(tr['after'][side][i-1]-self.frames[side][i]['q_rad'])<math.radians(1)
+                                and abs(self.frames[side][i]['dq_rad_s'])<.03 for side in SIDES for i in IDS)
+                    if settled:self.sim.mode='hold';self.transition=None
+                    elif now-tr['start']>tr['duration']+self.config['settle_timeout_s']:
+                        # An unmet accuracy criterion is not loss of the torque
+                        # control channel. Preserve the SAME final targets and
+                        # feedforward/PD: recapturing q here would drop restoring
+                        # torque. Full frame guards below still decide if output
+                        # is valid; bus/state/torque/speed faults still disable.
+                        self.motion_inhibit={
+                            'reason':'transition_not_settled','action':tr['name'],
+                            'message':'姿态未到位：继续保持原目标与重力补偿，运动已锁定；请承托并检查。',
+                            'joint_error_rad':{side:[float(tr['after'][side][i-1]-self.frames[side][i]['q_rad'])
+                                                      for i in IDS] for side in SIDES}}
+                        for a in self.sim.arms.values():a['velocity'][:]=0.
+                        self.transition=None
+                        self.sim.mode='hold'
+                        self.last_action={'id':None,'action':tr['name'],'ok':False,
+                                          'message':self.motion_inhibit['message']}
+                        self.event('transition_not_settled',**self.motion_inhibit)
+                        print(self.motion_inhibit['message'],flush=True)
+            elif self.sim.mode=='vr':self.sim.update(now,dt)
+            self.reject_invalid_vr_commands()
+            ik_done=time.monotonic()
+            pending,rows={},{}
+            for side in SIDES:
+                if self.sim.mode=='gravity':
+                    s=self.sessions[side]
+                    pending[side],rows[side]=s.prepare_frame(self.frames[side],s.config['gravity_scale']*self.ramp(now,self.enable_time))
+                else:pending[side],rows[side]=self.position_frame(side,now,dt)
+                if self.grippers:
+                    cmd,row=self.grippers.prepare(side,self.sim.mode,self.sim.arms[side],dt,self.ramp(now,self.enable_time))
+                    pending[side].append(cmd);rows[side]['8']=row
+            if time.monotonic()-now>self.config['max_cycle_s']:raise RuntimeError('hardware frame validation deadline missed')
+            validate_done=time.monotonic()
+            # Interrupt also checked between CAN writes, with only this thread
+            # owning the bus. Partial writes still enter full dual cleanup.
+            for side in SIDES:
+                for cmd in pending[side]:
+                    if interrupt():raise HardwareStop('web disable')
+                    if time.monotonic()-now>self.config['max_cycle_s']:
+                        raise RuntimeError('hardware command deadline missed')
+                    if len(cmd)==5:
+                        i,kp,kd,q,tau=cmd;dq=0.
+                    else:i,kp,kd,q,dq,tau=cmd
+                    self.sessions[side].bus.control_mit(i,kp,kd,q,dq=dq,tau=tau)
+            self.previous={side:a['command'].copy() for side,a in self.sim.arms.items()}
+            self.last_rows=rows
+            end=time.monotonic()
+            active={};warnings=[]
+            for side,axes in rows.items():
+                for motor,r in axes.items():
+                    if r.get('torque_saturated') or r.get('feedback_over_budget'):
+                        key=(side,str(motor));started=self.effort_started.get(key,end)
+                        active[key]=started
+                        warnings.append({'side':side,'motor':int(motor),
+                            'duration_s':round(end-started,3),
+                            'torque_saturated':bool(r.get('torque_saturated')),
+                            'feedback_over_budget':bool(r.get('feedback_over_budget')),
+                            'measured_nm':r.get('torque_feedback_nm'),
+                            'requested_nm':r.get('requested_estimate_nm'),
+                            'limited_nm':r.get('command_estimate_nm'),
+                            'limit_nm':r.get('torque_limit_nm')})
+            self.effort_started=active;self.effort_warnings=warnings
+            self.timing={'period_ms':round(period*1000,2),'read_ms':round((read_done-phase)*1000,2),
+                'input_ms':round((input_done-read_done)*1000,2),'ik_ms':round((ik_done-input_done)*1000,2),
+                'validate_ms':round((validate_done-ik_done)*1000,2),'write_ms':round((end-validate_done)*1000,2),
+                'cycle_ms':round((end-now)*1000,2),'input_packets':input_count,'applied_packets':len(packets),
+                'enable_handoff_ms':round(enable_handoff_ms,2),
+                'pose_age_ms':round((now-self.sim.last_receive)*1000,2) if math.isfinite(self.sim.last_receive) else None}
+            self.event('sample',mode=self.sim.mode,arms=rows,cycle_s=end-now,timing=self.timing,
+                effort_warnings=self.effort_warnings,
+                tracking=self.sim.trace(),
+                teleop={side:{'engaged':a['engaged'],'tcp_error_m':a['error_m'],'rotation_error_rad':a['error_rad']} for side,a in self.sim.arms.items()})
+        except HardwareStop:
+            self.disable('web disable')
+        except BaseException as exc:
+            self.disable(f'{type(exc).__name__}: {exc}',fault=True)
+            if isinstance(exc,(KeyboardInterrupt,SystemExit)):raise
+
+    def status(self):
+        result=self.sim.status()
+        result['control']={'backend':'hardware','mode':self.sim.mode,'enabled':self.enabled,
+            'gravity_enabled':self.enabled,'allowed_actions':self.allowed_actions(),
+            'last_action':self.last_action,'fault':self.fault,'local_authorized':self.authorized,
+            'motion_inhibit':self.motion_inhibit,
+            'disabled_confirmed':self.disable_confirmed,'gripper_enabled':bool(self.grippers) and self.enabled}
+        result['control']['disable_errors']=list(self.last_disable_errors)
+        result['control']['effort_warnings']=list(self.effort_warnings)
+        result['startup']={'active':self.transition is not None,
+            'remaining_s':round(max(0.,self.transition['start']+self.transition['duration']-time.monotonic()),1) if self.transition else 0.}
+        result['grippers']=self.grippers.status(self.enabled) if self.grippers else {'calibrated':False}
+        result['timing']=self.timing
+        result['scene']='real-teleop'
+        return result

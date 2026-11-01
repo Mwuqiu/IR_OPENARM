@@ -1,0 +1,71 @@
+{
+  "name": "IR_OpenArm",
+  "serial_baud": 921600,
+  "_note_types": "type 必须是 DM_CAN.py 枚举中的合法名；P 变体（8009P/4340P）SDK 无对应枚举，暂用最接近的非 P 枚举。所有型号 PMAX=12.5rad，位置控制与 kp/kd 不受影响；但 VMAX/TMAX 可能不同，加任何速度/力矩前馈（含重力补偿）前，必须用 check_motors/inspect 实读每台 PMAX/VMAX/TMAX 核准，并据实更新 limits_verified。2026-10-15 实机核准：八台 PMAX/VMAX/TMAX 均与所选非P枚举量程一致，limits_verified=true。part 为实际铭牌型号。",
+  "motors": [
+    {
+      "id": 1,
+      "master_id": 17,
+      "type": "DM8009",
+      "part": "DM-J8009P-2EC",
+      "joint": "joint1",
+      "limits_verified": true
+    },
+    {
+      "id": 2,
+      "master_id": 18,
+      "type": "DM8009",
+      "part": "DM-J8009P-2EC",
+      "joint": "joint2",
+      "limits_verified": true
+    },
+    {
+      "id": 3,
+      "master_id": 19,
+      "type": "DM4340",
+      "part": "DM-J4340P-2EC",
+      "joint": "joint3",
+      "limits_verified": true
+    },
+    {
+      "id": 4,
+      "master_id": 20,
+      "type": "DM4340",
+      "part": "DM-J4340-2EC",
+      "joint": "joint4",
+      "limits_verified": true
+    },
+    {
+      "id": 5,
+      "master_id": 21,
+      "type": "DM4310",
+      "part": "DM-J4310-2EC",
+      "joint": "joint5",
+      "limits_verified": true
+    },
+    {
+      "id": 6,
+      "master_id": 22,
+      "type": "DM4310",
+      "part": "DM-J4310-2EC",
+      "joint": "joint6",
+      "limits_verified": true
+    },
+    {
+      "id": 7,
+      "master_id": 23,
+      "type": "DM4310",
+      "part": "DM-J4310-2EC",
+      "joint": "joint7",
+      "limits_verified": true
+    },
+    {
+      "id": 8,
+      "master_id": 24,
+      "type": "DM4310",
+      "part": "DM-J4310-2EC",
+      "joint": "gripper",
+      "limits_verified": true
+    }
+  ]
+}

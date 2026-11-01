@@ -1,0 +1,70 @@
+{
+  "simulation_only": true,
+  "duration_s": 24.0,
+  "model": "/Users/wuqiu/Documents/IR_OpenArm/sim/openarm_v2_dual.xml",
+  "elapsed_physics_s": 24.00000000000635,
+  "max_tracking_error_deg": 0.20070159205884566,
+  "max_actual_joint_speed_deg_s": 8.102383464314933,
+  "final_home_error_deg": 1.0424189376990497e-06,
+  "min_grasp_site_height_m": 0.3954021309025453,
+  "min_grasp_site_separation_m": 0.5411612791856729,
+  "body_collision_enabled": false,
+  "note": "Tip observations do not certify whole-arm collision clearance or hardware safety.",
+  "home_deg": {
+    "left": [
+      -14.32394487827058,
+      -20.05352282957881,
+      0.0,
+      63.02535746439056,
+      0.0,
+      -11.459155902616466,
+      0.0
+    ],
+    "right": [
+      14.32394487827058,
+      20.05352282957881,
+      0.0,
+      63.02535746439056,
+      0.0,
+      11.459155902616466,
+      0.0
+    ]
+  },
+  "phases": [
+    "准备姿态",
+    "双臂展开",
+    "同步抬升",
+    "左前伸、右回收",
+    "右前伸、左回收",
+    "回到VR准备姿态",
+    "准备完成"
+  ],
+  "ready_pose_local_ik": {
+    "left": {
+      "tcp_m": [
+        0.26041564585993604,
+        0.2625335345897387,
+        0.4562125828201405
+      ],
+      "grasp_site_m": [
+        0.3917169681927661,
+        0.2940373436349183,
+        0.4006651466120209
+      ],
+      "max_2cm_xyz_ik_error_mm": 0.32658318262163677
+    },
+    "right": {
+      "tcp_m": [
+        0.26041564585993604,
+        -0.2625335345897387,
+        0.4562125828201405
+      ],
+      "grasp_site_m": [
+        0.3917169681927661,
+        -0.2940373436349183,
+        0.4006651466120209
+      ],
+      "max_2cm_xyz_ik_error_mm": 0.32658318262172703
+    }
+  }
+}

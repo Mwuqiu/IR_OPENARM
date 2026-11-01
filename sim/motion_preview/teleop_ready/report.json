@@ -1,0 +1,38 @@
+{
+  "simulation_only": true,
+  "duration_s": 14.0,
+  "task": "teleop",
+  "model": "/Users/wuqiu/Documents/IR_OpenArm/sim/openarm_v2_teleop.xml",
+  "elapsed_physics_s": 13.99999999999768,
+  "max_tracking_error_deg": 0.11025501663674002,
+  "max_actual_joint_speed_deg_s": 9.850614821046525,
+  "final_home_error_deg": 2.532247908244742e-07,
+  "min_grasp_site_height_m": 0.11599800030113225,
+  "min_grasp_site_separation_m": 0.307,
+  "body_collision_enabled": false,
+  "note": "Tip observations do not certify whole-arm collision clearance or hardware safety.",
+  "home_deg": {
+    "left": [
+      -14.32394487827058,
+      -20.05352282957881,
+      0.0,
+      63.02535746439056,
+      0.0,
+      -11.459155902616466,
+      0.0
+    ],
+    "right": [
+      14.32394487827058,
+      20.05352282957881,
+      0.0,
+      63.02535746439056,
+      0.0,
+      11.459155902616466,
+      0.0
+    ]
+  },
+  "phases": [
+    "零位到VR准备姿态",
+    "准备完成"
+  ]
+}

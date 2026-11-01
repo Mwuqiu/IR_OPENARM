@@ -1,0 +1,46 @@
+{
+  "side": "left",
+  "gravity_scale": 0.8,
+  "kp": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "kd": [
+    1.5,
+    1.8,
+    1.2,
+    1.5,
+    0.6,
+    0.6,
+    0.5
+  ],
+  "torque_limit_nm": [
+    20.0,
+    20.0,
+    12.0,
+    12.0,
+    4.0,
+    4.0,
+    4.0
+  ],
+  "velocity_limit_rad_s": 0.8,
+  "tracking_limit_deg": 6,
+  "limit_margin_deg": 2,
+  "max_feedback_age_s": 0.2,
+  "max_cycle_s": 0.2,
+  "requested_hz": 30,
+  "ramp_s": 3,
+  "settle_s": 3,
+  "record_s": 30,
+  "sweep_amplitude_deg": 3,
+  "sweep_period_s": 12,
+  "sweep_cycles": 2,
+  "control_mode": "gravity_drag",
+  "velocity_policy": "observe",
+  "limit_policy": "warn"
+}

@@ -1,0 +1,38 @@
+{
+  "simulation_only": true,
+  "duration_s": 24.0,
+  "fps": 20,
+  "model": "/Users/wuqiu/Documents/IR_OpenArm/sim/openarm_v2_teleop.xml",
+  "limits_rad": [
+    -1.5708,
+    1.5708
+  ],
+  "j5_actual_extent_deg": [
+    -90.0002102496604,
+    90.00021038547388
+  ],
+  "max_j5_tracking_error_deg": 1.5612372783247084,
+  "max_other_joint_deviation_deg": 0.0010716136421469807,
+  "final_joint_deg": {
+    "left": [
+      5.205914850850927e-08,
+      6.0431115066436226e-09,
+      4.815818413530508e-10,
+      -1.4615422000784261e-08,
+      -8.599261610997918e-10,
+      8.18191265431091e-09,
+      -3.4861739977332143e-09
+    ],
+    "right": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "body_collision_enabled": false,
+  "video": "/Users/wuqiu/Documents/IR_OpenArm/sim/motion_preview/left_j5_limits/left_j5_soft_limits.mp4"
+}

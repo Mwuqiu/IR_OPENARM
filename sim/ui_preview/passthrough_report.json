@@ -1,0 +1,13 @@
+{
+  "live_https": true,
+  "backend_mocked_for_isolated_ui_check": true,
+  "js_exceptions": [],
+  "actions_verified": [],
+  "mobile_no_horizontal_overflow": true,
+  "mock_webxr_pointer_and_trigger_routing": true,
+  "webgl_render_errors": false,
+  "transparent_background": true,
+  "simulated_screens_hidden_in_ar": true,
+  "view_switch_verified": true,
+  "physical_headset_tested": false
+}

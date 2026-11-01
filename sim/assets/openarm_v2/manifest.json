@@ -1,0 +1,82 @@
+[
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/body/visual/body_link0.stl",
+    "sha256": "7ab0afa9a26bebbf5c6149894c41d96622caa649555ae7c5f0f2548f86148d91"
+  },
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/body/collision/body_link0_symp.stl",
+    "sha256": "6c18bbf7e86b03e3faf802e61e8eb438b38dcbcf146d97cffe6e808c65e9a72a"
+  },
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/arm/collision/base_link.stl",
+    "sha256": "795f96ece4db1f896ba2962314c6bda5a876eac2c3cb578b018b21985b57c158"
+  },
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/arm/collision/link1.stl",
+    "sha256": "5fcc7bd6900fd115004f6d4553fae0602aa4b29d132b354728cca9510f701803"
+  },
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/arm/collision/link2.stl",
+    "sha256": "381f0c51a4d2bacb40a9782ecd9901877d5b32b9083329d39b741fc63a73a483"
+  },
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/arm/collision/link3.stl",
+    "sha256": "72ce0a23e5e65803c9a5d08d8bd915f5ccb4c5a285119183d461f73ab2f535b7"
+  },
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/arm/collision/link4.stl",
+    "sha256": "3eb42e669449020c05d5b17152fd22ea8d5737c831619d0f026cfeb2cf28e735"
+  },
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/arm/collision/link5.stl",
+    "sha256": "d05a44d9ad9ca0e41fd04bf89363dd6d2a301bd90409553fa92e4be337759959"
+  },
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/arm/collision/link6.stl",
+    "sha256": "2f474d557a6f442922f1e4ffa4e78365c011c01f33207108da13b79e53e18f39"
+  },
+  {
+    "path": "assets/openarm_v2/end_effector/pinch_gripper/meshes/collision/ee_base_link.stl",
+    "sha256": "b7e0bfdc8377cf12e793752f7b65ec97dcc3f6b65a5db6b70d1c605a65e12b23"
+  },
+  {
+    "path": "assets/openarm_v2/end_effector/pinch_gripper/meshes/collision/finger_inner.stl",
+    "sha256": "a7335f8af275254b3f02822b4bcc5c9dcda58fe9a938825372194e3840369fd6"
+  },
+  {
+    "path": "assets/openarm_v2/end_effector/pinch_gripper/meshes/collision/finger_outer.stl",
+    "sha256": "ceeebfb0da906cfc2ac9532e109c29b3040d92b1763b1411495420f617b2a2ee"
+  },
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/arm/collision/base_link.stl",
+    "sha256": "795f96ece4db1f896ba2962314c6bda5a876eac2c3cb578b018b21985b57c158"
+  },
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/arm/collision/link1.stl",
+    "sha256": "5fcc7bd6900fd115004f6d4553fae0602aa4b29d132b354728cca9510f701803"
+  },
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/arm/collision/link2.stl",
+    "sha256": "381f0c51a4d2bacb40a9782ecd9901877d5b32b9083329d39b741fc63a73a483"
+  },
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/arm/collision/link5.stl",
+    "sha256": "d05a44d9ad9ca0e41fd04bf89363dd6d2a301bd90409553fa92e4be337759959"
+  },
+  {
+    "path": "assets/openarm_v2/robot/openarm_v2.0/meshes/arm/collision/link6.stl",
+    "sha256": "2f474d557a6f442922f1e4ffa4e78365c011c01f33207108da13b79e53e18f39"
+  },
+  {
+    "path": "assets/openarm_v2/end_effector/pinch_gripper/meshes/collision/ee_base_link.stl",
+    "sha256": "b7e0bfdc8377cf12e793752f7b65ec97dcc3f6b65a5db6b70d1c605a65e12b23"
+  },
+  {
+    "path": "assets/openarm_v2/end_effector/pinch_gripper/meshes/collision/finger_inner.stl",
+    "sha256": "a7335f8af275254b3f02822b4bcc5c9dcda58fe9a938825372194e3840369fd6"
+  },
+  {
+    "path": "assets/openarm_v2/end_effector/pinch_gripper/meshes/collision/finger_outer.stl",
+    "sha256": "ceeebfb0da906cfc2ac9532e109c29b3040d92b1763b1411495420f617b2a2ee"
+  }
+]
