@@ -10,26 +10,10 @@ from zoneinfo import ZoneInfo
 from serial.tools import list_ports
 from ir_openarm.bus import OpenArmBus
 from ir_openarm.vendor.damiao.DM_CAN import DM_variable
+from ir_openarm.ports import resolve_dual_ports
 
 ROOT = Path(__file__).resolve().parent
 
-
-def resolve_dual_ports(config, ports):
-    """Validate both identities before opening either port; never guess by order."""
-    result = {}
-    for side in ('left', 'right'):
-        identity = config['arms'][side]
-        keys = ('vid', 'pid', 'serial_number', 'location')
-        if any(identity.get(k) is None for k in keys):
-            raise ValueError(f'{side}: USB标识不完整，需包含location')
-        matches = [p for p in ports if all(getattr(p, k, None) == identity[k] for k in keys)]
-        if len(matches) != 1:
-            raise ValueError(f'{side}: USB身份匹配到{len(matches)}个设备，未打开串口；请重新核对接线与配置')
-        p = matches[0]
-        result[side] = {'device': p.device, **{k: getattr(p, k) for k in keys}}
-    if result['left']['device'] == result['right']['device']:
-        raise ValueError('左右臂指向同一串口，拒绝连接')
-    return result
 
 
 def inspect_arm(bus):

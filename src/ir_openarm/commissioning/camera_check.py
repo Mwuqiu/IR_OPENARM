@@ -6,7 +6,7 @@ import time
 
 
 def check(path,synthetic,seconds,observed,out):
-    from real_cameras import RealCameras,NAMES
+    from ..real_cameras import RealCameras,NAMES
     if not 3<=seconds<=60:raise ValueError('camera test duration must be 3–60 seconds')
     if synthetic and path:raise ValueError('choose real config or synthetic test')
     if not synthetic and path is None:raise ValueError('real camera configuration is required')

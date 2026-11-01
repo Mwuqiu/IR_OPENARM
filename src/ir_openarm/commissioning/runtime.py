@@ -2,26 +2,21 @@
 from contextlib import ExitStack,contextmanager
 import json
 from pathlib import Path
-import sys
 import time
 import numpy as np
 
-from ..paths import config_dir, sim_dir
-
-_SIM = sim_dir()
-if _SIM is not None:
-    sys.path.insert(0, str(_SIM))  # Stage B removes this once sim modules are promoted
+from ..paths import config_dir
 
 
 @contextmanager
 def hardware(log=lambda row:None):
     from serial.tools import list_ports
-    from check_dual_motors import resolve_dual_ports
-    from gravity_drag import GravityDragSession
-    from ir_openarm.bus import OpenArmBus
-    from ir_openarm.identification import settings
-    from ir_openarm.vr_hardware import DualHardwareVR,validate_config
-    from vr_core import DualArmVR
+    from ..bus import OpenArmBus
+    from ..drag_session import GravityDragSession
+    from ..identification import settings
+    from ..ports import resolve_dual_ports
+    from ..vr_core import DualArmVR
+    from ..vr_hardware import DualHardwareVR,validate_config
     configs={s:settings(config_dir()/f'gravity_drag_{s}.json') for s in ('left','right')}
     ports=resolve_dual_ports(json.loads((config_dir()/'dual_arm_ports.json').read_text()),list(list_ports.comports()))
     c=validate_config(json.loads((config_dir()/'vr_hardware.json').read_text()))
