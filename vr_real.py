@@ -20,7 +20,7 @@ from ir_openarm.bus import OpenArmBus
 from ir_openarm.identification import settings, fingerprint
 from ir_openarm.vr_hardware import DualHardwareVR, validate_config
 from ir_openarm.vr_tracking_profile import load_tracking_profile,tracking_backend
-from vr_core import DualArmVR
+from ir_openarm.vr_core import DualArmVR
 from vr_server import BrowserBridge, local_ip
 
 
@@ -128,7 +128,7 @@ def main():
             client_path=native.export_client(runtime/'native-client.json',key,args.native_client_host or local_ip())
             print(f'原生输入配置：{client_path}；本次启动使用新nonce，重新推送到Quest。密钥不输出到日志。',flush=True)
         if args.cameras:
-            from real_cameras import RealCameras
+            from ir_openarm.real_cameras import RealCameras
             cameras=RealCameras(json.loads(args.cameras.read_text()));stack.callback(cameras.close)
         from ir_openarm.commissioning.runtime import metrology
         from ir_openarm.commissioning.evidence import context as config_context

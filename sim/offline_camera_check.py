@@ -9,8 +9,8 @@ import time
 import numpy as np
 from PIL import Image, ImageDraw
 from camera_worker import CameraWorker
-from control_clock import PhysicsClock
-from vr_core import DualArmVR
+from ir_openarm.control_clock import PhysicsClock
+from ir_openarm.vr_core import DualArmVR
 
 
 def main():

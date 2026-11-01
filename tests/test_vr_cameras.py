@@ -11,7 +11,7 @@ import mujoco
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'sim'))
 from cameras import CAMERAS, add_cameras
-from vr_core import DualArmVR
+from ir_openarm.vr_core import DualArmVR
 from vr_server import BrowserBridge
 
 

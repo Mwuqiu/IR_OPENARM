@@ -14,13 +14,13 @@ import mujoco
 import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'sim'))
-from vr_core import DualArmVR, rotation_vector
+from ir_openarm.vr_core import DualArmVR, rotation_vector
 from vr_dual import tick
 from native_input import QuestAdapter, NativeUDP
-from control_clock import PhysicsClock
+from ir_openarm.control_clock import PhysicsClock
 from offline_teleop import ReplayBridge, canonical, replay, scenario, load_records
 from teleop_recording import InputRecorder
-from input_batch import coalesce_inputs
+from ir_openarm.input_batch import coalesce_inputs
 from vr_server import BrowserBridge
 
 

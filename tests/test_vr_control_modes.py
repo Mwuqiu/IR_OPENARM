@@ -9,7 +9,7 @@ if sys.version_info < (3, 12):
     raise unittest.SkipTest('Use .venv-sim Python 3.12')
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'sim'))
-from vr_core import DualArmVR
+from ir_openarm.vr_core import DualArmVR
 from tests.test_vr_sim import packet
 
 

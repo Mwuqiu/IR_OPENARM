@@ -1,5 +1,5 @@
 """Pose batching shared by simulation and hardware; preserve input barriers."""
-from vr_core import pose
+from .vr_core import pose
 
 
 def coalesce_inputs(packets):

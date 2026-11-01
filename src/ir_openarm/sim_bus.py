@@ -18,7 +18,9 @@ os.environ.setdefault('MUJOCO_GL', 'disable')
 import mujoco  # noqa: E402
 import numpy as np  # noqa: E402
 
-MODEL_PATH = Path(__file__).resolve().parent / 'openarm_v2_right.xml'
+from .paths import mjcf_model as _mjcf_model
+
+MODEL_PATH = _mjcf_model('right')
 ARM_IDS = tuple(range(1, 8))  # joint1..7
 
 

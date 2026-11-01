@@ -3,7 +3,7 @@ import copy
 import math
 import numpy as np
 import mujoco
-from vr_core import DualArmVR, pose, rotation_vector
+from ir_openarm.vr_core import DualArmVR, pose, rotation_vector
 from joint_trajectory import JointTransition
 from tracking_probe import Clearance
 

@@ -10,7 +10,9 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-SIM_DIR = Path(__file__).resolve().parent
+from .paths import sim_dir as _sim_dir
+
+SIM_DIR = _sim_dir() or Path(__file__).resolve().parent  # repo sim/; package dir fallback
 
 
 def rotation_vector(matrix):

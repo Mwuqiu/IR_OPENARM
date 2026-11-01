@@ -11,7 +11,7 @@ from tests.test_vr_sim import packet
 from ir_openarm.vr_gripper import VRGrippers, validate_calibration
 from ir_openarm.vr_hardware import coalesce_inputs
 from teach_vr_grippers import teach
-from vr_core import rotation_step, rotation_vector
+from ir_openarm.vr_core import rotation_step, rotation_vector
 
 
 def calibration():

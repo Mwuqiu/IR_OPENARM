@@ -9,11 +9,11 @@ import time
 import mujoco
 import numpy as np
 
-from vr_core import DualArmVR, SIM_DIR
+from ir_openarm.vr_core import DualArmVR, SIM_DIR
 from cameras import CAMERAS
-from control_clock import PhysicsClock
-from input_batch import coalesce_inputs
-from simulation_factory import create_sim
+from ir_openarm.control_clock import PhysicsClock
+from ir_openarm.input_batch import coalesce_inputs
+from ir_openarm.simulation_factory import create_sim
 
 
 def tick(sim, bridge, now, dt, native=None, recorder=None, diagnostics=None):

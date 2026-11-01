@@ -11,7 +11,7 @@ from unittest.mock import patch
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'sim'))
-from vr_core import DualArmVR
+from ir_openarm.vr_core import DualArmVR
 from gravity_drag import GravityDragSession
 from ir_openarm.identification import settings
 from ir_openarm.vr_hardware import DualHardwareVR

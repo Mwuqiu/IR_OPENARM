@@ -9,7 +9,7 @@ import time
 import mujoco
 import numpy as np
 
-from vr_core import DualArmVR, SIM_DIR
+from ir_openarm.vr_core import DualArmVR, SIM_DIR
 from joint_trajectory import quintic
 
 

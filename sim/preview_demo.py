@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from preview_control import PreviewDualArmVR
-from vr_core import SIM_DIR, rotation_vector
+from ir_openarm.vr_core import SIM_DIR, rotation_vector
 from vr_dual import tick
 from offline_teleop import ReplayBridge
 from teleop_recording import InputRecorder
@@ -84,7 +84,7 @@ def main():
                 target=sim.tcp(side,goals);p0,r0=start[side];b=sim.fixed_basis
                 packet['controllers'][side]['position']=(np.array(edit['controllers'][side]['position'])+u*b.T@(target[0]-p0)).tolist()
                 rv=rotation_vector(target[1]@r0.T)
-                from vr_core import rotation_step
+                from ir_openarm.vr_core import rotation_step
                 delta=rotation_step(rv,np.linalg.norm(rv)*u)
                 q=np.empty(4);mujoco.mju_mat2Quat(q,(b.T@delta@b).ravel())
                 packet['controllers'][side]['quaternion']=np.roll(q,-1).tolist()

@@ -13,7 +13,7 @@ from clearance_parts import BodyParts
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from vr_core import DualArmVR, rotation_vector
+from ir_openarm.vr_core import DualArmVR, rotation_vector
 
 STAGES = {
     'check': dict(scale=.35, joint_speed=.25, accel=.5, tcp_speed=.08),

@@ -20,8 +20,8 @@ from ir_openarm.commissioning.runtime import hold_metrics
 from ir_openarm.commissioning.observer import analyze,stationary_pose
 from secure_native import Authenticator,SecureNativeReceiver,encode,credential
 from native_input import QuestAdapter
-from real_cameras import validate as camera_config
-from vr_core import rotation_step
+from ir_openarm.real_cameras import validate as camera_config
+from ir_openarm.vr_core import rotation_step
 from tests.test_teleop_offline import native
 
 

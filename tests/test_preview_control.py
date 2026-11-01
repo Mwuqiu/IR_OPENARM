@@ -14,7 +14,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'sim'))
 from heading_calibration import HeadingCalibration
 from preview_control import PreviewDualArmVR
-from vr_core import rotation_vector, rotation_step
+from ir_openarm.vr_core import rotation_vector, rotation_step
 from vr_dual import tick
 from offline_teleop import ReplayBridge, replay, load_records
 from teleop_recording import InputRecorder

@@ -16,7 +16,7 @@ from .effort_limit import saturate
 SIDES=('left','right')
 
 
-from input_batch import coalesce_inputs
+from ir_openarm.input_batch import coalesce_inputs
 
 
 class HardwareStop(RuntimeError):

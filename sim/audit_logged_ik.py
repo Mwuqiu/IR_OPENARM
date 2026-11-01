@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import mujoco
 from continuous_control import ContinuousDualArmVR
-from vr_core import rotation_vector
+from ir_openarm.vr_core import rotation_vector
 
 ROOT = Path(__file__).resolve().parents[1]
 

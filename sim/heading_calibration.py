@@ -36,7 +36,7 @@ class HeadingCalibration:
         self.sequence, self.stamp = sequence, stamp
         self.latest = None
         try:
-            from vr_core import pose
+            from ir_openarm.vr_core import pose
             controls = packet['controllers']
             positions = {s: pose(controls[s])[0] for s in ('left', 'right')}
             if any(controls[s].get('grip') is not False for s in ('left', 'right')):
@@ -67,7 +67,7 @@ class HeadingCalibration:
             self.collecting_since = now
 
     def _sample(self, positions, head, now):
-        from vr_core import pose
+        from ir_openarm.vr_core import pose
         if now-self.collecting_since > 6:
             self.collecting_since = None
             self.message = '采样未通过，请双手等高、肩宽分开并静止后重试。'

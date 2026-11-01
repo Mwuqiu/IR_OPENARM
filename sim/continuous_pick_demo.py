@@ -14,7 +14,7 @@ from offline_teleop import ReplayBridge
 from preview_demo import neutral
 from target_gizmos import draw_targets
 from teleop_recording import InputRecorder
-from vr_core import SIM_DIR
+from ir_openarm.vr_core import SIM_DIR
 from vr_dual import tick
 from vr_hud import VRHud
 

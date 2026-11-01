@@ -23,3 +23,4 @@
 - 14:xx resume 的 run 8dece759 环境残缺：shell 工具不可用（"Tool Bash not found"），未做任何修改。教训：resume 复活的会话可能丢工具；改用全新 executor run 710913e3（claude-sonnet-5-5:xhigh）执行 Stage A，任务首步要求自检 shell 可用性，失败即报。
 - 14:xx Stage A 由主代理完成并提交：src 布局、pyproject、paths.py（7 处 parents[1] 全替换）、joint/gripper ranges 入 config/、MJCF 入包数据。验证：editable install 后 config/gravity(左右臂)/joint_model/paths 全部通过，无 sys.path hack。教训：executor agent 无 bash 工具（两次验证），实现类任务应派 codex-exec-writer 或由主代理执行。
 - 14:xx Stage B 派给 codex-exec-writer 3c227868（Codex CLI 带写权限）：sim 模块提升、断反向边、mirror_process 参数化、sessions 去交互化、tests import 修复。验收含 import 无烟测试与 unittest 尾部输出。
+- 15:xx codex-exec-writer 失败：codex CLI 不在 PATH（本机只有 claude CLI）。Stage B 改派 claude-code-writer fe0b781b，任务不变。

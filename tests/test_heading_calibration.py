@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'sim'))
 from heading_calibration import HeadingCalibration
-from vr_core import DualArmVR
+from ir_openarm.vr_core import DualArmVR
 from teleop_recording import InputRecorder
 from offline_teleop import replay, load_records
 CONFIG = Path(__file__).resolve().parents[1]/'sim/vr_web_neck_config.json'

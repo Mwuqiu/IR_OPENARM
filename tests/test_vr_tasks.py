@@ -12,7 +12,7 @@ if sys.version_info < (3, 12):
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'sim'))
-from vr_core import DualArmVR, SIM_DIR
+from ir_openarm.vr_core import DualArmVR, SIM_DIR
 from joint_trajectory import ReadyTransition
 from dual_motion import Choreography
 from build_teleop_scene import build_teleop_scene

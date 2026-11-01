@@ -17,7 +17,7 @@ import mujoco
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'sim'))
-from vr_core import DualArmVR, pose
+from ir_openarm.vr_core import DualArmVR, pose
 from vr_server import BrowserBridge
 
 

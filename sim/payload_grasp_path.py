@@ -13,7 +13,7 @@ from scipy.ndimage import gaussian_filter1d
 from scipy.interpolate import CubicSpline
 
 from tracking_probe import make_sim, set_q, Clearance
-from vr_core import rotation_vector
+from ir_openarm.vr_core import rotation_vector
 
 SIDES = ('left', 'right')
 

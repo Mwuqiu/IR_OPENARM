@@ -1,7 +1,7 @@
 """Select simulation interactions without changing the physical bridge."""
 import json
 from pathlib import Path
-from vr_core import DualArmVR
+from .vr_core import DualArmVR
 
 
 def create_sim(config_path, **kwargs):

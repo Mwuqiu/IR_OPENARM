@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 
 from continuous_control import ContinuousDualArmVR
-from vr_core import SIM_DIR, rotation_vector, rotation_step
+from ir_openarm.vr_core import SIM_DIR, rotation_vector, rotation_step
 from vr_dual import tick
 from offline_teleop import ReplayBridge
 from teleop_recording import InputRecorder

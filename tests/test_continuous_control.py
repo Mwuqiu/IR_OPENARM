@@ -11,7 +11,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'sim'))
 from continuous_control import ContinuousDualArmVR
-from vr_core import rotation_vector, rotation_step
+from ir_openarm.vr_core import rotation_vector, rotation_step
 from vr_hud import hud_lines, VRHud
 from offline_teleop import replay, load_records
 from teleop_recording import InputRecorder

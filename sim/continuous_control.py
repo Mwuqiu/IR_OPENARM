@@ -5,7 +5,7 @@ import math
 import mujoco
 import numpy as np
 
-from vr_core import DualArmVR, pose
+from ir_openarm.vr_core import DualArmVR, pose
 from tracking_probe import Clearance
 
 

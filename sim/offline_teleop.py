@@ -13,9 +13,9 @@ import time
 
 import mujoco
 import numpy as np
-from vr_core import DualArmVR, SIM_DIR, rotation_vector
+from ir_openarm.vr_core import DualArmVR, SIM_DIR, rotation_vector
 from vr_dual import tick
-from simulation_factory import create_sim
+from ir_openarm.simulation_factory import create_sim
 
 
 class ReplayBridge:
