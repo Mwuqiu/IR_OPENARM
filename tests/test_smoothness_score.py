@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from autonomous_friction_tune import score
+from ir_openarm.cli.autonomous_friction_tune import score
 
 
 class SmoothnessScoreTests(unittest.TestCase):

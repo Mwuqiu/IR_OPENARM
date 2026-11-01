@@ -9,7 +9,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-import vr_real
+import ir_openarm.cli.vr_real as vr_real
+from ir_openarm.paths import config_dir
+_cfg = config_dir()
 
 
 class StartupTests(unittest.TestCase):
@@ -18,7 +20,7 @@ class StartupTests(unittest.TestCase):
             with self.subTest(during_countdown=during_countdown), tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);(root/'config').mkdir()
                 for name in ('vr_hardware.json','dual_arm_ports.json'):
-                    (root/'config'/name).write_bytes((vr_real.ROOT/'config'/name).read_bytes())
+                    (root/'config'/name).write_bytes((_cfg/name).read_bytes())
                 backend=MagicMock(enabled=False,fault=None,disable_confirmed=True)
                 backend.status.side_effect=lambda:{}
                 def fault(*args,**kwargs):backend.fault='right: J7: no fresh feedback'
@@ -31,7 +33,8 @@ class StartupTests(unittest.TestCase):
                 output=io.StringIO()
                 with contextlib.ExitStack() as stack:
                     patches=[
-                        patch.object(vr_real,'ROOT',root),
+                        patch.object(vr_real,'config_dir',lambda:root/'config'),
+                        patch.object(vr_real,'logs_dir',lambda:root/'logs'),
                         patch('sys.argv',['vr_real.py','--no-mirror']),
                         patch.object(vr_real,'fingerprint',return_value={}),
                         patch.object(vr_real,'settings',return_value={}),

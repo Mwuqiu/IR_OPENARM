@@ -93,7 +93,7 @@ def main():
                           'joints': sim.model.njnt, 'actuators': sim.model.nu,
                           'hold_drift_rad_2s': drift, 'finite': bool(np.isfinite(sim.data.qpos).all())}, indent=2))
         return 0 if drift < 0.02 else 1
-    from vr_server import BrowserBridge, local_ip
+    from ir_openarm.vr_server import BrowserBridge, local_ip
     from mujoco import viewer as mjviewer
     bridge = BrowserBridge(args.host, args.port)
     bridge.start()

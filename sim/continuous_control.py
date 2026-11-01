@@ -6,7 +6,7 @@ import mujoco
 import numpy as np
 
 from ir_openarm.vr_core import DualArmVR, pose
-from tracking_probe import Clearance
+from ir_openarm.tracking_probe import Clearance
 
 
 class ContinuousDualArmVR(DualArmVR):

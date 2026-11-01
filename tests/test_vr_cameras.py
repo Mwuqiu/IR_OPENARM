@@ -12,7 +12,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'sim'))
 from cameras import CAMERAS, add_cameras
 from ir_openarm.vr_core import DualArmVR
-from vr_server import BrowserBridge
+from ir_openarm.vr_server import BrowserBridge
 
 
 class CameraTests(unittest.TestCase):

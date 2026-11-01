@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import unittest
 import numpy as np
-from autonomous_friction_tune import expanded_plan
+from ir_openarm.cli.autonomous_friction_tune import expanded_plan
 
 
 class ExpandedPlanTests(unittest.TestCase):

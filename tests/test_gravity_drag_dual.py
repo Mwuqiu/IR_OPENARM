@@ -4,8 +4,8 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
-from gravity_drag import GravityDragSession
-from gravity_drag_dual import collect_dual, SIDES
+from ir_openarm.cli.gravity_drag import GravityDragSession
+from ir_openarm.cli.gravity_drag_dual import collect_dual, SIDES
 from ir_openarm.identification import settings
 from tests.test_identification import SyntheticBus
 
@@ -19,7 +19,7 @@ class DualDragTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'dual.jsonl'
             try:
-                with patch('gravity_drag_dual.time.sleep'):
+                with patch('ir_openarm.cli.gravity_drag_dual.time.sleep'):
                     collect_dual(sessions,path,countdown_s=0,watch_input=False,**kw)
             finally:
                 self.log=[json.loads(l) for l in path.read_text().splitlines()]

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tracking_probe import Clearance, make_sim, set_q
+from ir_openarm.tracking_probe import Clearance, make_sim, set_q
 from ir_openarm.vr_core import rotation_vector
 
 SIDES = ('left', 'right')

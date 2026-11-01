@@ -3,7 +3,7 @@ import math
 import threading
 import unittest
 from unittest.mock import patch
-from probe_grippers import bounded_command, exercise
+from ir_openarm.cli.probe_grippers import bounded_command, exercise
 from tests.test_vr_commissioning import calibration
 
 
@@ -34,10 +34,10 @@ class ProbeGripperTests(unittest.TestCase):
             def __init__(self): self.enabled=[]
             def enable(self,i): self.enabled.append(i)
         buses={'left':Bus(),'right':Bus()}
-        with patch('probe_grippers.read_gripper',return_value={'angle_rad':.25}), \
-             patch('probe_grippers.arm_states'), \
-             patch('probe_grippers.move',side_effect=RuntimeError('feedback lost')), \
-             patch('probe_grippers.disable_checked',return_value={'confirmed':True}) as disable:
+        with patch('ir_openarm.cli.probe_grippers.read_gripper',return_value={'angle_rad':.25}), \
+             patch('ir_openarm.cli.probe_grippers.arm_states'), \
+             patch('ir_openarm.cli.probe_grippers.move',side_effect=RuntimeError('feedback lost')), \
+             patch('ir_openarm.cli.probe_grippers.disable_checked',return_value={'confirmed':True}) as disable:
             with self.assertRaisesRegex(RuntimeError,'feedback lost'):
                 exercise(buses,calibration(),threading.Event(),lambda r:None)
         disable.assert_called_once_with(buses['left'])
@@ -49,10 +49,10 @@ class ProbeGripperTests(unittest.TestCase):
             def __init__(self): self.enabled=[]
             def enable(self,i): self.enabled.append(i)
         buses={'left':Bus(),'right':Bus()}
-        with patch('probe_grippers.read_gripper',return_value={'angle_rad':.25}), \
-             patch('probe_grippers.arm_states'), \
-             patch('probe_grippers.move',return_value='stalled'), \
-             patch('probe_grippers.disable_checked',return_value={'confirmed':False}):
+        with patch('ir_openarm.cli.probe_grippers.read_gripper',return_value={'angle_rad':.25}), \
+             patch('ir_openarm.cli.probe_grippers.arm_states'), \
+             patch('ir_openarm.cli.probe_grippers.move',return_value='stalled'), \
+             patch('ir_openarm.cli.probe_grippers.disable_checked',return_value={'confirmed':False}):
             with self.assertRaisesRegex(RuntimeError,'未确认'):
                 exercise(buses,calibration(),threading.Event(),lambda r:None)
         self.assertEqual(buses['left'].enabled,[8])

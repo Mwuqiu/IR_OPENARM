@@ -10,9 +10,9 @@ from unittest.mock import patch
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'sim'))
-from tracking_probe import SIDES,Clearance,make_sim,set_q,sample
-from friction_probe import build_plan,baseline_ready
-from friction_probe_real import run_diagnostic
+from ir_openarm.tracking_probe import SIDES,Clearance,make_sim,set_q,sample
+from ir_openarm.friction_probe import build_plan,baseline_ready
+from ir_openarm.cli.friction_probe_real import run_diagnostic
 
 
 class FrictionProbeTests(unittest.TestCase):
@@ -59,7 +59,7 @@ class FrictionProbeTests(unittest.TestCase):
         backend.cycle=cycle
         shutdown=SimpleNamespace(is_set=lambda:stop,wait=lambda dt:clock.__setitem__(0,clock[0]+max(dt,1/30)))
         if moved:sim.arms['left']['command'][0]+=.01
-        with patch('friction_probe_real.time.monotonic',side_effect=lambda:clock[0]),contextlib.redirect_stdout(io.StringIO()):
+        with patch('ir_openarm.cli.friction_probe_real.time.monotonic',side_effect=lambda:clock[0]),contextlib.redirect_stdout(io.StringIO()):
             ok=run_diagnostic(backend,plan,Clearance(sim),shutdown,records.append)
         return ok,backend,plan,events,records,calls
 
@@ -84,9 +84,9 @@ class FrictionProbeTests(unittest.TestCase):
         self.assertFalse(ok);self.assertFalse(calls)
 
     def test_hard_guard_propagates_and_baseline_does_not_change_formal_gate(self):
-        with patch('friction_probe_real.stop_reason',return_value='overspeed'):
+        with patch('ir_openarm.cli.friction_probe_real.stop_reason',return_value='overspeed'):
             with self.assertRaisesRegex(RuntimeError,'overspeed'):self.fake_run()
-        from probe_validation import check_start
+        from ir_openarm.probe_validation import check_start
         sim=make_sim();center=np.array([sim.arms[s]['home'] for s in SIDES]);sim.data.qpos[sim.arms['left']['q'][5]]+=.05
         self.assertTrue(baseline_ready(sim,dict(center_rad=center.tolist())))
         with self.assertRaises(ValueError):check_start(sim,dict(nodes_rad=[center.tolist()]))
@@ -96,7 +96,7 @@ if __name__=='__main__':unittest.main()
 class FrictionCliTests(unittest.TestCase):
     def run_cli(self,answer='cancel',prepare_error=False,enable_error=False):
         import tempfile
-        import friction_probe_real as cli
+        import ir_openarm.cli.friction_probe_real as cli
         from unittest.mock import MagicMock
         temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup);root=Path(temp.name)
         (root/'config').mkdir();(root/'config/dual_arm_ports.json').write_text('{}')
@@ -105,16 +105,18 @@ class FrictionCliTests(unittest.TestCase):
             enable=MagicMock(side_effect=RuntimeError('fake partial enable') if enable_error else None),disable=MagicMock())
         event=SimpleNamespace(wait=lambda t:False,is_set=lambda:False,set=lambda:None)
         with contextlib.ExitStack() as stack:
-            for name,value in [('ROOT',root),('validate_artifact',MagicMock()),('make_sim',lambda:sim),('Clearance',MagicMock()),
+            stack.enter_context(patch.object(cli,'config_dir',lambda:root/'config'))
+            stack.enter_context(patch.object(cli,'logs_dir',lambda:root/'logs'))
+            for name,value in [('validate_artifact',MagicMock()),('make_sim',lambda:sim),('Clearance',MagicMock()),
                                ('build_plan',MagicMock(side_effect=ValueError('screen refused') if prepare_error else None,return_value=plan))]:
                 stack.enter_context(patch.object(cli,name,value))
             stack.enter_context(patch('sys.argv',['friction_probe_real.py','--no-mirror']))
             stack.enter_context(patch('builtins.input',return_value=answer))
-            stack.enter_context(patch('friction_probe_real.threading.Event',return_value=event))
-            stack.enter_context(patch('friction_probe_real.threading.Thread'))
-            stack.enter_context(patch('check_dual_motors.resolve_dual_ports',return_value={s:{'device':'FAKE'} for s in SIDES}))
+            stack.enter_context(patch('ir_openarm.cli.friction_probe_real.threading.Event',return_value=event))
+            stack.enter_context(patch('ir_openarm.cli.friction_probe_real.threading.Thread'))
+            stack.enter_context(patch('ir_openarm.ports.resolve_dual_ports',return_value={s:{'device':'FAKE'} for s in SIDES}))
             stack.enter_context(patch('ir_openarm.bus.OpenArmBus'))
-            stack.enter_context(patch('gravity_drag.GravityDragSession'))
+            stack.enter_context(patch('ir_openarm.drag_session.GravityDragSession'))
             stack.enter_context(patch('ir_openarm.identification.settings',return_value={}))
             stack.enter_context(patch('ir_openarm.vr_hardware.DualHardwareVR',return_value=backend))
             stack.enter_context(patch('ir_openarm.mirror_process.start_mirror',return_value=None))

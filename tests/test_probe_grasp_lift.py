@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import numpy as np
-import probe_grasp_lift as probe
+import ir_openarm.cli.probe_grasp_lift as probe
 
 
 class EmptyLiftTests(unittest.TestCase):
@@ -42,14 +42,15 @@ class EmptyLiftTests(unittest.TestCase):
             session=MagicMock();session.bus=bus
             plan=dict(summary=dict(duration_s=1),initial_recovery=dict(before=np.zeros((2,7)).tolist(),after=np.zeros((2,7)).tolist()))
             stop=threading.Event();stop.wait=MagicMock(return_value=False)
-            with patch.object(probe,'ROOT',root),patch.object(probe.sys,'argv',['probe','--empty']),\
+            with patch.object(probe,'config_dir',lambda:root/'config'),patch.object(probe,'logs_dir',lambda:root/'logs'),\
+                 patch.object(probe.sys,'argv',['probe','--empty']),\
                  patch.object(probe.sys.stdin,'isatty',return_value=False),\
                  patch.object(probe.threading,'Event',return_value=stop),\
                  patch.object(probe,'prepare_plan',return_value=plan),\
                  patch('serial.tools.list_ports.comports',return_value=[]),\
-                 patch('check_dual_motors.resolve_dual_ports',return_value={a:dict(device='fake') for a in probe.SIDES}),\
+                 patch('ir_openarm.ports.resolve_dual_ports',return_value={a:dict(device='fake') for a in probe.SIDES}),\
                  patch('ir_openarm.bus.OpenArmBus'),\
-                 patch('gravity_drag.GravityDragSession',return_value=session),\
+                 patch('ir_openarm.drag_session.GravityDragSession',return_value=session),\
                  patch('ir_openarm.identification.settings',return_value={}),\
                  patch('ir_openarm.vr_tracking_profile.load_tracking_profile',return_value=(dict(requested_hz=60),dict(status_poll_interval_s=.001))),\
                  patch('ir_openarm.vr_tracking_profile.tracking_backend',return_value=backend),\

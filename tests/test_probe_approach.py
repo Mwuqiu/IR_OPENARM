@@ -10,8 +10,8 @@ import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'sim'))
-from tracking_probe import make_sim,build_case,Clearance,set_q,SIDES,sample
-from probe_approach import plan_approach,run_approach
+from ir_openarm.tracking_probe import make_sim,build_case,Clearance,set_q,SIDES,sample
+from ir_openarm.probe_approach import plan_approach,run_approach
 
 
 class ApproachTests(unittest.TestCase):
@@ -56,7 +56,7 @@ class ApproachTests(unittest.TestCase):
         backend.cycle=cycle
         shutdown=SimpleNamespace(is_set=lambda:stop,wait=lambda dt:clock.__setitem__(0,clock[0]+max(dt,1/30)))
         if moved:sim.arms['left']['command'][0]+=.01
-        with patch('probe_approach.time.monotonic',side_effect=lambda:clock[0]),contextlib.redirect_stdout(io.StringIO()):
+        with patch('ir_openarm.probe_approach.time.monotonic',side_effect=lambda:clock[0]),contextlib.redirect_stdout(io.StringIO()):
             result=run_approach(backend,case,plan,clear,shutdown,records.append)
         return result,backend,case,events,records,calls
 

@@ -7,8 +7,8 @@ import mujoco
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'sim'))
-from tracking_probe import make_sim,Clearance,set_q,build_case
-from probe_approach import plan_approach
+from ir_openarm.tracking_probe import make_sim,Clearance,set_q,build_case
+from ir_openarm.probe_approach import plan_approach
 
 
 class ClearancePartsTests(unittest.TestCase):

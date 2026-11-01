@@ -12,7 +12,7 @@ import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'sim'))
 from ir_openarm.vr_core import DualArmVR
-from gravity_drag import GravityDragSession
+from ir_openarm.cli.gravity_drag import GravityDragSession
 from ir_openarm.identification import settings
 from ir_openarm.vr_hardware import DualHardwareVR
 from tests.test_identification import SyntheticBus

@@ -1,6 +1,6 @@
 import unittest
 from pathlib import Path
-from gravity_drag import GravityDragSession
+from ir_openarm.cli.gravity_drag import GravityDragSession
 from ir_openarm.identification import settings,PosePreparationError
 from tests.test_identification import SyntheticBus
 

@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'sim'))
-from vr_server import BrowserBridge
+from ir_openarm.vr_server import BrowserBridge
 from websockets.asyncio.client import connect
 
 

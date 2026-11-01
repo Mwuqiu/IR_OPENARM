@@ -1,6 +1,8 @@
 import unittest
 import numpy as np
-from autonomous_friction_tune import validate_gain_screen,profile,digest,ROOT
+from ir_openarm.cli.autonomous_friction_tune import validate_gain_screen,profile,digest
+from ir_openarm.paths import repo_root as _repo_root
+ROOT = _repo_root()
 from ir_openarm.bounded_compensation import BoundedCompensator
 
 

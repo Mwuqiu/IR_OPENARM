@@ -1,5 +1,5 @@
 import unittest
-from autonomous_friction_tune import experimental_gain_profile,profile
+from ir_openarm.cli.autonomous_friction_tune import experimental_gain_profile,profile
 from ir_openarm.experimental_profiles import HIGH_DAMPED_GAINS
 
 

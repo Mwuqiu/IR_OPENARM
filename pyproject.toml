@@ -19,6 +19,38 @@ vr = ["mujoco>=3.2", "websockets>=12"]
 commissioning = ["Pillow>=10", "pyyaml>=6"]
 dev = ["scipy>=1.11"]
 
+
+[project.scripts]
+ir-openarm-check = "ir_openarm.cli.check:cli_main"
+ir-openarm-zero = "ir_openarm.cli.zero:cli_main"
+ir-openarm-drag = "ir_openarm.cli.drag:cli_main"
+ir-openarm-verify = "ir_openarm.cli.verify:cli_main"
+ir-openarm-move8 = "ir_openarm.cli.move_motor8:cli_main"
+ir-openarm-identify = "ir_openarm.cli.identify_arm:cli_main"
+ir-openarm-follow = "ir_openarm.cli.follow:cli_main"
+ir-openarm-follow-tune = "ir_openarm.cli.follow_tune:cli_main"
+ir-openarm-autotune-pid = "ir_openarm.cli.autotune_pid:cli_main"
+ir-openarm-autotune-relay = "ir_openarm.cli.autotune_relay:cli_main"
+ir-openarm-friction-tune = "ir_openarm.cli.autonomous_friction_tune:cli_main"
+ir-openarm-friction-probe = "ir_openarm.cli.friction_probe_real:cli_main"
+ir-openarm-benchmark-feedback = "ir_openarm.cli.benchmark_feedback_readonly:cli_main"
+ir-openarm-gravity-test = "ir_openarm.cli.gravity_test:cli_main"
+ir-openarm-hold-check = "ir_openarm.cli.hold_check:cli_main"
+ir-openarm-lab = "ir_openarm.cli.lab_check:cli_main"
+ir-openarm-lift-velocity = "ir_openarm.cli.lift_velocity:cli_main"
+ir-openarm-probe = "ir_openarm.cli.probe_real:cli_main"
+ir-openarm-probe-grasp-lift = "ir_openarm.cli.probe_grasp_lift:cli_main"
+ir-openarm-probe-grippers = "ir_openarm.cli.probe_grippers:cli_main"
+ir-openarm-record-limits = "ir_openarm.cli.record_limits:cli_main"
+ir-openarm-set-zero = "ir_openarm.cli.set_zero:cli_main"
+ir-openarm-set-dual-zero = "ir_openarm.cli.set_dual_zero:cli_main"
+ir-openarm-check-motors = "ir_openarm.cli.check_motors:cli_main"
+ir-openarm-check-dual = "ir_openarm.cli.check_dual_motors:cli_main"
+ir-openarm-teach-vr-grippers = "ir_openarm.cli.teach_vr_grippers:cli_main"
+ir-openarm-teach-mirror = "ir_openarm.cli.teach_mirror:cli_main"
+ir-openarm-motor-turns = "ir_openarm.cli.test_motor_turns:cli_main"
+ir-openarm-vr-real = "ir_openarm.cli.vr_real:cli_main"
+
 [tool.setuptools]
 package-dir = { "" = "src" }
 

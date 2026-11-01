@@ -79,7 +79,7 @@ class TrackingProfileTests(unittest.TestCase):
 
     def test_responsive_delayed_physics_improves_yaw_and_timeout_clears_motion(self):
         from tune_vr_response import run,simulation
-        from tracking_probe import packet,SIDES
+        from ir_openarm.tracking_probe import packet,SIDES
         old,_=load_tracking_profile(self.base,self.path)
         new,_=load_tracking_profile(self.base,ROOT/'config/vr_tracking_responsive_sim.json')
         before,_=run(old,pattern='yaw',duration=6.,delay_frames=2)

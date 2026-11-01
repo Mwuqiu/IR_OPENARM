@@ -9,7 +9,7 @@ import mujoco
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from tracking_probe import SIDES, make_sim, set_q
+from ir_openarm.tracking_probe import SIDES, make_sim, set_q
 
 STAGES = {'check': '小幅检查', 'normal': '正常幅度', 'wide': '大幅度'}
 ARMS = {'left': '左臂', 'right': '右臂', 'both': '双臂'}

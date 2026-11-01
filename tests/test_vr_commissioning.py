@@ -10,7 +10,7 @@ from tests import test_vr_hardware as hw
 from tests.test_vr_sim import packet
 from ir_openarm.vr_gripper import VRGrippers, validate_calibration
 from ir_openarm.vr_hardware import coalesce_inputs
-from teach_vr_grippers import teach
+from ir_openarm.cli.teach_vr_grippers import teach
 from ir_openarm.vr_core import rotation_step, rotation_vector
 
 
@@ -59,7 +59,7 @@ class GripperTests(unittest.TestCase):
             side, q = next(endpoints)
             buses[side].positions[8] = q
             return ''
-        with patch('teach_vr_grippers.time.sleep'):
+        with patch('ir_openarm.cli.teach_vr_grippers.time.sleep'):
             taught = teach(buses, ports, manual_move)
         self.assertEqual(taught['arms']['right']['closed_rad'], 0.)
         for bus in buses.values():

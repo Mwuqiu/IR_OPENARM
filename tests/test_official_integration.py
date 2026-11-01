@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 from ir_openarm.bus import OpenArmBus
 from ir_openarm.vendor.damiao.DM_CAN import DM_variable
-from move_motor8 import preflight as motion_preflight, run_motion
-from set_zero import preflight as zero_preflight, zero_all
+from ir_openarm.cli.move_motor8 import preflight as motion_preflight, run_motion
+from ir_openarm.cli.set_zero import preflight as zero_preflight, zero_all
 from tests.fake_adapter import FakeSerial
 
 
@@ -78,7 +78,7 @@ class Tests(unittest.TestCase):
             row = motion_preflight(bus)
             def quick_sweep(bus, start, end, speed, kp, kd, period):
                 bus.control_mit(8, kp, kd, math.radians(end))
-            with contextlib.redirect_stdout(io.StringIO()), patch('move_motor8.sweep', quick_sweep), patch('move_motor8.time.sleep'):
+            with contextlib.redirect_stdout(io.StringIO()), patch('ir_openarm.cli.move_motor8.sweep', quick_sweep), patch('ir_openarm.cli.move_motor8.time.sleep'):
                 run_motion(bus, row)
             controls = [int.from_bytes(f[13:15], 'little') for f in bus.device.sent
                         if int.from_bytes(f[13:15], 'little') != 0x7FF]

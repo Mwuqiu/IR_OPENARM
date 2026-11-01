@@ -10,7 +10,7 @@ import mujoco
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from ir_openarm.bounded_compensation import BoundedCompensator
-from tracking_probe import SIDES,make_sim,set_q,sample,Clearance
+from ir_openarm.tracking_probe import SIDES,make_sim,set_q,sample,Clearance
 
 
 def simulate(plan,bands,biases,friction_scale,strength,out,gains=None,compensation_velocity_scale_rad_s=.015,control_hz=30,compensation_bias_nm=None,physical_bands_nm=None,compensation_width_nm=None):

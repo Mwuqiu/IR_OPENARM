@@ -21,7 +21,7 @@ from ir_openarm.control_clock import PhysicsClock
 from offline_teleop import ReplayBridge, canonical, replay, scenario, load_records
 from teleop_recording import InputRecorder
 from ir_openarm.input_batch import coalesce_inputs
-from vr_server import BrowserBridge
+from ir_openarm.vr_server import BrowserBridge
 
 
 def native(stamp=1., grip=0.):

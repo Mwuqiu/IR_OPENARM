@@ -6,7 +6,7 @@ import mujoco
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'sim'))
-from tracking_probe import make_sim,build_case,sample,packet,plant_step,set_q,SIDES
+from ir_openarm.tracking_probe import make_sim,build_case,sample,packet,plant_step,set_q,SIDES
 from ir_openarm.vr_hardware import validate_config
 
 

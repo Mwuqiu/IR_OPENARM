@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from check_dual_motors import inspect_arm, resolve_dual_ports
+from ir_openarm.cli.check_dual_motors import inspect_arm, resolve_dual_ports
 from ir_openarm.bus import OpenArmBus
 from tests.fake_adapter import FakeSerial
 

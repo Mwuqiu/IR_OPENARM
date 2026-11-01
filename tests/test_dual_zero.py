@@ -2,7 +2,7 @@ import contextlib
 import io
 import unittest
 from unittest.mock import patch
-from set_dual_zero import recheck_all, write_and_verify, IDS
+from ir_openarm.cli.set_dual_zero import recheck_all, write_and_verify, IDS
 from ir_openarm.bus import OpenArmBus
 from tests.fake_adapter import FakeSerial
 
@@ -21,7 +21,7 @@ class DualZeroTests(unittest.TestCase):
 
     def test_only_14_zero_commands_no_enable_no_gripper(self):
         audit={'attempted':[],'sent':[],'after':{}}
-        with contextlib.ExitStack() as stack, patch('set_dual_zero.time.sleep'),contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.ExitStack() as stack, patch('ir_openarm.cli.set_dual_zero.time.sleep'),contextlib.redirect_stdout(io.StringIO()):
             buses={s:stack.enter_context(OpenArmBus(s,serial_factory=FakeSerial)) for s in ('left','right')}
             for b in buses.values():
                 for i in IDS:

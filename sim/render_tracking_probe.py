@@ -7,7 +7,7 @@ import subprocess
 import mujoco
 import numpy as np
 from PIL import Image,ImageDraw
-from tracking_probe import make_sim,set_q,SIDES
+from ir_openarm.tracking_probe import make_sim,set_q,SIDES
 
 
 def main():

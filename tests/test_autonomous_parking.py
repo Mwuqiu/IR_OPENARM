@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 import numpy as np
 from unittest.mock import patch
-from autonomous_friction_tune import parking_entry,drive_path,taper_support,profile
+from ir_openarm.cli.autonomous_friction_tune import parking_entry,drive_path,taper_support,profile
 
 
 class AutonomousParkingTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class AutonomousParkingTests(unittest.TestCase):
 
     def test_taper_lowers_damping_without_removing_rest_envelope(self):
         b=self.taper_backend();clock=iter(np.arange(0,100,.1));events=[]
-        with patch('autonomous_friction_tune.time.monotonic',side_effect=lambda:float(next(clock))),patch('autonomous_friction_tune.time.sleep'):
+        with patch('ir_openarm.cli.autonomous_friction_tune.time.monotonic',side_effect=lambda:float(next(clock))),patch('ir_openarm.cli.autonomous_friction_tune.time.sleep'):
             self.assertTrue(taper_support(b,np.zeros((2,7)),lambda:False,events.append))
         self.assertEqual(b.samples[0][0]<1.,True)
         self.assertEqual(b.samples[-1][0],0.)
@@ -27,7 +27,7 @@ class AutonomousParkingTests(unittest.TestCase):
 
     def test_taper_still_aborts_on_speed_excursion(self):
         b=self.taper_backend(.26);events=[]
-        with patch('autonomous_friction_tune.time.sleep'):
+        with patch('ir_openarm.cli.autonomous_friction_tune.time.sleep'):
             self.assertFalse(taper_support(b,np.zeros((2,7)),lambda:False,events.append))
         self.assertEqual(events[-1]['kind'],'parking_taper_drift')
 

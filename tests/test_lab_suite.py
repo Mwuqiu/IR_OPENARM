@@ -201,7 +201,7 @@ class AdditionalMetrologyTests(unittest.TestCase):
         with self.assertRaises(ValueError):frame_registration([rows[0]]*8)
 
     def test_install_rejects_stale_context_tool_mismatch_and_bad_quaternion(self):
-        import lab_check
+        import ir_openarm.cli.lab_check as lab_check
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);(root/'sim').mkdir()
             for name in ('vr_config.json','vr_neck_config.json'):(root/'sim'/name).write_text('{}')
@@ -214,11 +214,11 @@ class AdditionalMetrologyTests(unittest.TestCase):
                     args+=['--'+side+('-orientation' if kind=='orientation' else ''),str(path)]
             for field,value,pattern in [('context',{},'physical'),('tool_id','other','different tools'),('quaternion_xyzw',[1,0,0,0],'mismatch')]:
                 path,original=docs['left','orientation'];doc=dict(original);doc[field]=value;path.write_text(json.dumps(doc))
-                with patch.object(lab_check,'ROOT',root),patch.object(sys,'argv',args):
+                with patch.object(lab_check,'_sim_dir',lambda:root/'sim'),patch.object(sys,'argv',args):
                     with self.assertRaisesRegex(ValueError,pattern):lab_check.main()
                 self.assertEqual((root/'sim/vr_config.json').read_text(),'{}')
                 path.write_text(json.dumps(original))
-            with patch.object(lab_check,'ROOT',root),patch.object(sys,'argv',args):lab_check.main()
+            with patch.object(lab_check,'_sim_dir',lambda:root/'sim'),patch.object(sys,'argv',args):lab_check.main()
             config=json.loads((root/'sim/vr_config.json').read_text())
             self.assertTrue(config['tcp_frames']['left']['calibrated'])
 
@@ -253,7 +253,7 @@ class HardwareRoutingTests(unittest.TestCase):
         h.cycle(b,[p for p,t in rows]);self.assertEqual(b.sim.mode,'hold');b.disable('test cleanup')
 
     def test_hold_cancellation_and_partial_enable_cleanup(self):
-        from hold_check import run_hold
+        from ir_openarm.cli.hold_check import run_hold
         class Stop:
             def __init__(self,cancel=False):self.cancel=cancel
             def wait(self,seconds):return self.cancel
@@ -268,7 +268,7 @@ class HardwareRoutingTests(unittest.TestCase):
         self.assertFalse(result['passed']);self.assertTrue(result['disabled_confirmed']);h.assert_disabled(b)
 
     def test_hold_cycle_fault_disables_both(self):
-        from hold_check import run_hold
+        from ir_openarm.cli.hold_check import run_hold
         class Stop:
             def wait(self,seconds):return False
             def is_set(self):return False
@@ -280,7 +280,7 @@ class HardwareRoutingTests(unittest.TestCase):
 class TransportIntegrationTests(unittest.TestCase):
     def test_tls_observer_and_physical_camera_auth_and_expiry(self):
         import asyncio,ssl,threading,urllib.request,urllib.error
-        from vr_server import BrowserBridge
+        from ir_openarm.vr_server import BrowserBridge
         from ir_openarm.commissioning.observer import capture
         from ir_openarm.commissioning.runtime import metrology
         from tests.test_vr_hardware import HardwareTests
@@ -353,7 +353,7 @@ class NativeShapeTests(unittest.TestCase):
 
 class StaticHoldLifecycleTests(unittest.TestCase):
     def test_completed_hold_stays_enabled_until_local_stop_then_confirms_disable(self):
-        from hold_check import run_hold
+        from ir_openarm.cli.hold_check import run_hold
         from types import SimpleNamespace
         class Stop:
             now=100.;ended=False
@@ -370,7 +370,7 @@ class StaticHoldLifecycleTests(unittest.TestCase):
         b.enable=enable;b.disable=disable;b.cycle=lambda *a:None
         frames={s:dict(q_rad=[0.]*7,dq_rad_s=[0.]*7,tcp_position_m=[0,0,.3]) for s in ('left','right')}
         rows=[]
-        with patch('hold_check.time.monotonic',side_effect=lambda:stop.now),patch('hold_check.metrology',return_value=frames):
+        with patch('ir_openarm.cli.hold_check.time.monotonic',side_effect=lambda:stop.now),patch('ir_openarm.cli.hold_check.metrology',return_value=frames):
             result=run_hold(b,10,stop,rows.append)
         self.assertTrue(result['passed']);self.assertTrue(result['disabled_confirmed'])
         self.assertGreaterEqual(result['duration_s'],10);self.assertGreaterEqual(len(rows),300)
@@ -378,7 +378,7 @@ class StaticHoldLifecycleTests(unittest.TestCase):
 
 class LabCliResultTests(unittest.TestCase):
     def test_failed_measurements_have_nonzero_exit_and_preserve_synthetic_provenance(self):
-        import lab_check
+        import ir_openarm.cli.lab_check as lab_check
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);rows=[]
             for x in (-.2,0,.2):

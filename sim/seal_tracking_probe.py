@@ -3,7 +3,7 @@
 import argparse
 import json
 from pathlib import Path
-from tracking_probe import ROOT,digest
+from ir_openarm.tracking_probe import ROOT,digest
 
 
 def main():

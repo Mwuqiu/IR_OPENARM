@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 from evaluate_bounded_compensation import simulate
-from tracking_probe import ROOT,profile,digest
+from ir_openarm.tracking_probe import ROOT,profile,digest
 from ir_openarm.experimental_profiles import HIGH_DAMPED_GAINS
 
 

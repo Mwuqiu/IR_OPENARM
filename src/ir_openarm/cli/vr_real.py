@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Quest双臂真机遥操作；单一双CAN控制后端，本地回车确认，不自动运行姿态轨迹。"""
+import argparse
+from contextlib import ExitStack
+from datetime import datetime
+import json
+import math
+from pathlib import Path
+import sys
+import threading
+import time
+from zoneinfo import ZoneInfo
+
+from ..paths import config_dir, logs_dir, repo_root as _repo_root, sim_dir as _sim_dir
+
+_PKG = Path(__file__).resolve().parent
+from serial.tools import list_ports
+from ..ports import resolve_dual_ports
+from ..drag_session import GravityDragSession
+from ir_openarm.bus import OpenArmBus
+from ir_openarm.identification import settings, fingerprint
+from ir_openarm.vr_hardware import DualHardwareVR, validate_config
+from ir_openarm.vr_tracking_profile import load_tracking_profile,tracking_backend
+from ir_openarm.vr_core import DualArmVR
+from ir_openarm.vr_server import BrowserBridge, local_ip
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--inspect',action='store_true',help='仅只读双臂预检；不启动服务器、不使能')
+    p.add_argument('--authorized',action='store_true',help='仅用于用户明确授权免回车启动的会话；保留3秒倒计时')
+    p.add_argument('--host',default='0.0.0.0')
+    p.add_argument('--port',type=int,default=8451)
+    p.add_argument('--config',type=Path,default=config_dir()/'vr_hardware.json')
+    tuning=p.add_mutually_exclusive_group()
+    tuning.add_argument('--smooth-tracking',action='store_true',help='使用本轮空载验证的60Hz/高阻尼/有界补偿参数')
+    tuning.add_argument('--responsive-tracking',action='store_true',help='仅仿真筛选的快速响应候选档；真机须现场验证')
+    p.add_argument('--reuse-pairing',action='store_true',help='沿用本机上次配对链接；仍需本地回车授权')
+    p.add_argument('--quest-serial',help='USB Quest 的 adb 序号；默认使用唯一连接设备')
+    p.add_argument('--grippers',type=Path,help='启用已分别示教的双夹爪，传入teach_vr_grippers.py生成的文件')
+    p.add_argument('--input-source',choices=('webxr','native'),default='webxr')
+    p.add_argument('--native-key',type=Path,help='本机生成的32字节原生输入密钥文件')
+    p.add_argument('--native-host',default='127.0.0.1')
+    p.add_argument('--native-port',type=int,default=5006)
+    p.add_argument('--native-client-host',help='写入Quest连接文件的主机局域网地址')
+    p.add_argument('--cameras',type=Path,help='三个真实相机的显式采集配置；断流时VR保持')
+    p.add_argument('--no-mirror',action='store_true',help='不打开真机反馈/已下发目标的只读仿真窗口')
+    args=p.parse_args()
+    for key in ('config','grippers','cameras'):
+        value=getattr(args,key)
+        if value is not None:setattr(args,key,value.resolve())
+    c=validate_config(json.loads(args.config.read_text()))
+    tracking=None
+    tracking_path=None
+    if args.smooth_tracking:tracking_path=config_dir()/'vr_tracking_tuned.json'
+    if args.responsive_tracking:tracking_path=config_dir()/'vr_tracking_responsive_sim.json'
+    if tracking_path:c,tracking=load_tracking_profile(c,tracking_path)
+    if args.responsive_tracking:
+        print('快速响应候选：仅离线仿真验证，尚未经真机验证；须现场空载试验。',flush=True)
+    if args.input_source=='native' and args.native_key is None:raise ValueError('native hardware input requires --native-key')
+    configs={side:settings(config_dir()/f'gravity_drag_{side}.json') for side in ('left','right')}
+    ports=resolve_dual_ports(json.loads((config_dir()/'dual_arm_ports.json').read_text()),list(list_ports.comports()))
+    if args.grippers:
+        from ir_openarm.vr_gripper import validate_calibration
+        c['grippers']=validate_calibration(json.loads(args.grippers.read_text()))
+        for side in ('left','right'):
+            identity=c['grippers']['arms'][side]['usb_identity']
+            if any(identity.get(k)!=ports[side].get(k) for k in ('vid','pid','serial_number','location')):
+                raise ValueError(f'{side}: 夹爪示教USB身份不匹配')
+    stamp=datetime.now(ZoneInfo('Asia/Taipei')).strftime('%Y%m%d_%H%M%S_%f')
+    path=logs_dir()/'vr_real'/f'{stamp}_dual_vr.jsonl'
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with path.open('x') as out, ExitStack() as stack:
+        def log(row):
+            out.write(json.dumps(row,ensure_ascii=False,allow_nan=False)+'\n');out.flush()
+        log({'kind':'meta','backend':'hardware','inspect_only':args.inspect,'ports':ports,
+            'config':c,'tracking_profile':tracking,'arm_config':configs,'input_source':args.input_source,'files':fingerprint([Path(__file__),
+                _PKG/'vr_tracking_profile.py',_PKG/'compensated_hardware.py',
+                _PKG/'bounded_compensation.py',_PKG/'velocity_feedforward.py',
+                *([tracking_path] if tracking_path else []),
+                _PKG/'vr_hardware.py',_PKG/'effort_limit.py',_PKG/'vr_gripper.py',_PKG/'gripper_control.py',
+                _PKG/'mirror_process.py',_sim_dir()/'hardware_mirror.py',
+                _PKG/'vr_core.py',_sim_dir()/'vr.js',_sim_dir()/'vr_panel.js',
+                _PKG/'vr_server.py',_sim_dir()/'quest_webxr.py',_sim_dir()/'secure_native.py',_sim_dir()/'native_input.py',
+                _PKG/'real_cameras.py',_PKG/'commissioning/routing.py',
+                _PKG/'commissioning/runtime.py',_PKG/'commissioning/evidence.py',
+                _sim_dir()/'vr_neck_config.json',*([args.cameras] if args.cameras else []),
+                *([args.grippers] if args.grippers else []),Path(__file__).with_name('gravity_drag.py'),args.config,
+                config_dir()/'gravity_drag_left.json',config_dir()/'gravity_drag_right.json',
+                config_dir()/'joint_ranges.json',config_dir()/'joint_ranges_right.json',
+                config_dir()/'joint_calibration.json',config_dir()/'joint_calibration_right.json',
+                _sim_dir()/'openarm_v2_teleop.xml',_sim_dir()/'vr_config.json'])})
+        sessions={side:GravityDragSession(stack.enter_context(OpenArmBus(ports[side]['device'],timeout=.08,retries=2,
+            status_poll_interval_s=tracking['status_poll_interval_s'] if tracking else .002)),configs[side]) for side in ('left','right')}
+        kinematics=DualArmVR(_sim_dir()/('vr_neck_config.json' if args.input_source=='native' else 'vr_config.json'),task='teleop',start_at_zero=False)
+        kinematics.config['input_source']=args.input_source
+        backend=tracking_backend(sessions,kinematics,c,log,tracking) if tracking else DualHardwareVR(sessions,kinematics,c,log)
+        backend.preflight()
+        from ir_openarm.mirror_process import model_metadata
+        backend.event('mirror_model',**model_metadata(kinematics,c.get('grippers')))
+        log({'kind':'joint_mapping','arms':{side:{str(i):{'direction':s.model[i].direction,
+            'offset_rad':s.model[i].offset_rad,'limits':[s.model[i].lower_rad,s.model[i].upper_rad]}
+            for i in range(1,8)} for side,s in sessions.items()}})
+        if args.inspect:
+            print(json.dumps({'read_only':True,'ports':ports,'arms':backend.frames},ensure_ascii=False,indent=2))
+            print(f'只读预检完成，日志：{path}',flush=True)
+            return 0
+        mirror=None
+        if not args.no_mirror:
+            from ir_openarm.mirror_process import MirrorProcess
+            try:
+                mirror=MirrorProcess(None,path);stack.callback(mirror.close)
+                print('已启动只读同步窗口：实体模型=真机反馈，青色轮廓/RGB轴=已下发目标。',flush=True)
+            except OSError as exc:
+                print(f'同步窗口启动失败：{exc}；可检查窗口日志或使用 --no-mirror。',flush=True)
+        runtime=_sim_dir()/'.vr-real-runtime'
+        runtime.mkdir(parents=True,exist_ok=True)
+        pairing_file=runtime/'pairing_token'
+        token=pairing_file.read_text().strip() if args.reuse_pairing and pairing_file.exists() else None
+        if token is not None and (len(token)<24 or len(token)>128 or not all(ch.isalnum() or ch in '-_' for ch in token)):
+            raise ValueError('本地配对码文件无效')
+        bridge=BrowserBridge(args.host,args.port,hardware=True,runtime=runtime,pairing_token=token)
+        stack.callback(bridge.close)
+        native=cameras=None
+        if args.input_source=='native':
+            from secure_native import SecureNativeReceiver,credential
+            key=credential(args.native_key)
+            native=SecureNativeReceiver(key,args.native_host,args.native_port);stack.callback(native.close)
+            client_path=native.export_client(runtime/'native-client.json',key,args.native_client_host or local_ip())
+            print(f'原生输入配置：{client_path}；本次启动使用新nonce，重新推送到Quest。密钥不输出到日志。',flush=True)
+        if args.cameras:
+            from ir_openarm.real_cameras import RealCameras
+            cameras=RealCameras(json.loads(args.cameras.read_text()));stack.callback(cameras.close)
+        from ir_openarm.commissioning.runtime import metrology
+        from ir_openarm.commissioning.evidence import context as config_context
+        telemetry_context=config_context()
+        from ir_openarm.commissioning.evidence import sha
+        telemetry_context['config/vr_hardware.json']=sha(args.config)
+        from ir_openarm.commissioning.routing import route
+        camera_status={'configured':False,'backend':'none','ready':False}
+        def telemetry():
+            state=backend.status();state['metrology']=metrology(backend);state['cameras']=camera_status
+            state['server_monotonic_s']=time.monotonic();state['input_owner_connected']=bridge.owner is not None
+            state['configuration_context']=telemetry_context
+            if native:state['native']=native.status()
+            return state
+        pairing_file.write_text(bridge.pairing_token)
+        pairing_file.chmod(0o600)
+        bridge.status(telemetry())
+        if args.input_source=='webxr':
+            from quest_webxr import QuestWebXR
+            bridge.input_starter=QuestWebXR(args.port,bridge.pairing_code,args.quest_serial).start
+        bridge.start()
+        print(f'真机控制台：https://{local_ip()}:{args.port}/',flush=True)
+        print(f'6位配对码：{bridge.pairing_code}（在网页填写，浏览器会记住）',flush=True)
+        print(f'本机：https://127.0.0.1:{args.port}/',flush=True)
+        print(f'电脑操作台：https://127.0.0.1:{args.port}/?console=1 （模式操作与Quest手柄输入独立）',flush=True)
+        print(f'采样日志：{path}',flush=True)
+        if tracking:
+            label='快速响应候选档（仅仿真验证）' if args.responsive_tracking else '空载顺滑跟踪档'
+            print(f'控制参数：{label}，{c["requested_hz"]:g}Hz，高阻尼＋平滑力矩补偿；关节目标速度上限约{math.degrees(c["target_speed_rad_s"]):.1f}°/秒。',flush=True)
+        print('J1–J7双臂真机；'+('包含双夹爪ID8。' if args.grippers else '夹爪ID8不使能。')+('已配置真实三相机，断流触发VR保持。' if cameras else '透视操作；未配置机器人相机。'),flush=True)
+        print(('本轮已获免回车启动授权。' if args.authorized else '请同时托稳双臂。一次回车确认，')+
+              '3秒倒计时后在当前位置渐入保持；不会自动前往准备姿态。',flush=True)
+        print('Ctrl+C取消；运行中本地回车退出并双臂失能。',flush=True)
+        confirmed,shutdown=threading.Event(),threading.Event()
+        if args.authorized:confirmed.set()
+        def local_input():
+            try:
+                if not args.authorized:
+                    if input().strip():shutdown.set();return
+                    confirmed.set()
+                input()
+            except EOFError:pass
+            finally:shutdown.set()
+        threading.Thread(target=local_input,daemon=True).start()
+        countdown=None
+        last_n=None
+        started=False
+        ramp_reported=False
+        attempted=False
+        exit_code=0
+        try:
+            while not shutdown.is_set():
+                tick=time.monotonic()
+                stop_packet=bridge.take_hardware_stop()
+                if stop_packet is not None:
+                    backend.action('disable',stop_packet.get('request_id'),tick)
+                packets=bridge.drain()
+                if cameras:camera_status=cameras.publish(bridge)
+                packets=route(packets,native.drain() if native else None,backend.sim.mode,
+                              camera_status['ready'] if cameras else None,tick)
+                if confirmed.is_set() and countdown is None and not started:
+                    countdown=tick+3
+                    bridge.drain() # Pre-confirmation browser commands are not replayed.
+                    packets=[]
+                if countdown is not None and not started:
+                    n=max(0,math.ceil(countdown-tick))
+                    if n and n!=last_n:print(f'{n}…仍未使能',flush=True);last_n=n
+                    if bridge.hardware_stop.is_set() or stop_packet is not None:
+                        raise RuntimeError('倒计时收到网页失能，取消启动')
+                    if tick>=countdown:
+                        backend.authorize()
+                        attempted=True
+                        backend.enable(tick,interrupt=lambda:bridge.hardware_stop.is_set() or shutdown.is_set())
+                        started=True
+                        packets=[]
+                        tick=time.monotonic()
+                        print('双臂已接管当前位置，3秒渐入中，请继续承托。' if backend.enabled else '使能已取消，双臂失能。',flush=True)
+                backend.cycle(packets,now=tick,interrupt=lambda:bridge.hardware_stop.is_set() or shutdown.is_set())
+                if backend.enabled and not ramp_reported and time.monotonic()-backend.enable_time>=c['ramp_s']:
+                    print('渐入完成。先观察保持，再选准备姿态；稳定后选VR，按网页提示静止校准；校准成功后按住内侧握把键跟随，松开保持。',flush=True)
+                    ramp_reported=True
+                bridge.status(telemetry())
+                if backend.fault and not started:
+                    print(f'启动取消，尚未使能：{backend.fault}。请检查反馈连接；本次会话退出。',flush=True)
+                    exit_code=2
+                    break
+                if mirror:mirror.check()
+                time.sleep(max(0.,1/c['requested_hz']-(time.monotonic()-tick)))
+        except KeyboardInterrupt:
+            pass
+        except (RuntimeError,ValueError) as exc:
+            print(f'控制会话终止：{exc}',flush=True)
+            exit_code=2
+        finally:
+            if attempted or backend.enabled:
+                backend.disable('local exit')
+            bridge.status(telemetry())
+            bridge.close()
+            log({'kind':'end','enable_attempted':attempted,'disabled_confirmed':backend.disable_confirmed,
+                 'fault':backend.fault})
+            if attempted and not backend.disable_confirmed:
+                raise RuntimeError('未确认双臂失能，请承托并按硬件停止流程处理')
+        print(f'退出；双臂失能确认={backend.disable_confirmed}；日志：{path}',flush=True)
+    return exit_code
+
+
+def cli_main():
+    from ..terminal_log import run_logged
+    raise SystemExit(run_logged(main))
+
+
+if __name__ == '__main__':
+    cli_main()

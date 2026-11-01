@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import numpy as np
-import tracking_probe as probe
+import ir_openarm.tracking_probe as tracking_probe as probe
 
 
 def main():

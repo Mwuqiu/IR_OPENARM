@@ -13,7 +13,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from tracking_probe import make_sim, plant_step, set_q, packet, Clearance, SIDES
+from ir_openarm.tracking_probe import make_sim, plant_step, set_q, packet, Clearance, SIDES
 
 ROOT = Path(__file__).resolve().parents[1]
 

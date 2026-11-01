@@ -11,9 +11,9 @@ from unittest.mock import patch
 import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'sim'))
-from tracking_probe import SIDES,make_sim,set_q,Clearance,sample
-from enabled_probe_start import build_enabled_approach,approach_from_enabled_hold,START_TOLERANCE_RAD
-from probe_validation import check_start
+from ir_openarm.tracking_probe import SIDES,make_sim,set_q,Clearance,sample
+from ir_openarm.enabled_probe_start import build_enabled_approach,approach_from_enabled_hold,START_TOLERANCE_RAD
+from ir_openarm.probe_validation import check_start
 
 
 class EnabledStartTests(unittest.TestCase):
@@ -65,9 +65,9 @@ class EnabledStartTests(unittest.TestCase):
             def kill(self):self.returncode=-9
             def wait(self,timeout):return self.returncode
         with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
-            stack.enter_context(patch('enabled_probe_start.subprocess.Popen',Process))
-            stack.enter_context(patch('enabled_probe_start.time.monotonic',side_effect=lambda:clock[0]))
-            stack.enter_context(patch('probe_approach.time.monotonic',side_effect=lambda:clock[0]))
+            stack.enter_context(patch('ir_openarm.enabled_probe_start.subprocess.Popen',Process))
+            stack.enter_context(patch('ir_openarm.enabled_probe_start.time.monotonic',side_effect=lambda:clock[0]))
+            stack.enter_context(patch('ir_openarm.probe_approach.time.monotonic',side_effect=lambda:clock[0]))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             ok=approach_from_enabled_hold(b,dict(nodes_rad=[target.tolist()]),Clearance(sim),shutdown,rows.append,Path(tmp)/'approach')
         return ok,b,target,events,cycles,rows,worker_cycles,processes
