@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """在 MuJoCo 仿真里验证整条上层控制链：joint_model + safety + 重力补偿 + 轨迹跟踪。
 
-无头运行（MUJOCO_GL=disable），不需要图形窗口。演示三件事：
+无头运行（不打开图形窗口），演示三件事：
   1. 重力补偿：施加 qfrc_bias 前馈，机械臂在任意姿态悬停不塌落。
   2. 安全层：软限位、单步跳变、跟踪误差在仿真里确实拦截非法命令。
   3. 轨迹跟踪：带重力补偿的 MIT（kp/kd + tau_ff）跟踪一条余弦轨迹，跟踪误差很小。
@@ -13,7 +13,6 @@ import math
 import os
 import sys
 
-os.environ.setdefault('MUJOCO_GL', 'disable')
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numpy as np

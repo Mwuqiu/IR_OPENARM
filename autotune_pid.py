@@ -7,19 +7,20 @@ from pathlib import Path
 import sys
 
 from ir_openarm.autotune import AutoTuneProgram
-from ir_openarm.identification import ROOT, IdentificationSession, collect, settings
+from ir_openarm.identification import IdentificationSession, collect, settings
+from ir_openarm.paths import config_dir, logs_dir
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', default='openarm')
     parser.add_argument('--axis', type=int, choices=range(1, 8), default=4)
-    parser.add_argument('--config', type=Path, default=ROOT/'config/identification_trial_20261022.json')
+    parser.add_argument('--config', type=Path, default=config_dir()/'identification_trial_20261022.json')
     parser.add_argument('--load-note', default='原夹爪固定开合，无外加负载')
     args = parser.parse_args()
     config = settings(args.config)
     program = AutoTuneProgram(config, args.axis)
-    directory = ROOT/'logs/autotune'/datetime.now().astimezone().strftime('%Y%m%d_%H%M%S_%f')
+    directory = logs_dir()/'autotune'/datetime.now().astimezone().strftime('%Y%m%d_%H%M%S_%f')
     directory.mkdir(parents=True, exist_ok=False)
     print(f'本次目录：{directory}', flush=True)
     print(f'J{args.axis} 自动PD搜索：原参数和4组邻近参数，各做±3°慢速往返；'

@@ -271,7 +271,7 @@ def collect(session, path, mode, label, split, load_note, axis=4, stop=None, pro
             'axis': axis if mode == 'sweep' else None, 'start_rad': start,
             'torque_source': 'driver current-based estimate; not output torque sensor',
             'temperature_source': 'not decoded by vendored driver; null, monitor externally',
-            'files': fingerlog([config_dir() / 'robot.json', *session.mapping_paths,
+            'files': fingerprint([config_dir() / 'robot.json', *session.mapping_paths,
                                   *(([sim_dir() / 'openarm_v2_dual.xml',
                                       sim_dir() / 'assets/openarm_v2/manifest.json']) if sim_dir() else [])]),
             'joint_mapping': {str(i): {'direction': session.model[i].direction, 'offset_rad': session.model[i].offset_rad,

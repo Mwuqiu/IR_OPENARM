@@ -14,9 +14,8 @@ import math
 import os
 from pathlib import Path
 
-os.environ.setdefault('MUJOCO_GL', 'disable')
-import mujoco  # noqa: E402
-import numpy as np  # noqa: E402
+import mujoco
+import numpy as np
 
 from .paths import mjcf_model as _mjcf_model
 

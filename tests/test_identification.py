@@ -77,9 +77,9 @@ class AcquisitionTests(unittest.TestCase):
         bus.positions[2] = .5  # right shoulder has the opposite allowed range
         bus.positions[7] = 0.  # left measured wrist range excluded zero
         with tempfile.TemporaryDirectory() as tmp:
-            left_calibration = Path(tmp)/'left.json'
+            left_calibration = Path(tmp)/'joint_calibration.json'
             left_calibration.write_text(json.dumps({'joints': {'1': {'direction': -1, 'offset_rad': .2}}}))
-            with patch('ir_openarm.joint_model.CALIBRATION_PATH', left_calibration):
+            with patch('ir_openarm.joint_model.config_dir', return_value=Path(tmp)):
                 session = IdentificationSession(bus, config)
         self.assertEqual(session.model[1].direction, 1)
         self.assertEqual(session.model[1].offset_rad, 0.)

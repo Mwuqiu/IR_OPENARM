@@ -54,7 +54,7 @@ class ViewerIsolationTests(unittest.TestCase):
     def test_physics_autoreset_stops_before_stale_target_recovery(self):
         sim = ContinuousDualArmVR(CONFIG)
         sim.data.time = 10.
-        with patch('vr_core.mujoco.mj_step', side_effect=lambda m,d: mujoco.mj_resetData(m,d)) as step:
+        with patch('ir_openarm.vr_core.mujoco.mj_step', side_effect=lambda m,d: mujoco.mj_resetData(m,d)) as step:
             with self.assertRaisesRegex(RuntimeError, 'time moved backwards'):
                 sim.step(10)
             self.assertEqual(step.call_count, 1)

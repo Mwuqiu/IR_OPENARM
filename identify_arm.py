@@ -8,7 +8,8 @@ from pathlib import Path
 import sys
 from zoneinfo import ZoneInfo
 
-from ir_openarm.identification import ROOT, IdentificationSession, PosePreparationError, collect, settings
+from ir_openarm.identification import IdentificationSession, PosePreparationError, collect, fingerprint, settings
+from ir_openarm.paths import config_dir, logs_dir, repo_root as _repo_root
 
 
 def collect_batch(session, directory, load_note, resume=False):
@@ -35,7 +36,8 @@ def collect_batch(session, directory, load_note, resume=False):
                 raise ValueError('已完成记录校验失败，停止续采')
             from ir_openarm.identification import fingerprint
             old_meta = runs[0]['meta']
-            current_files = fingerprint([ROOT/p for p in old_meta['files']])
+            current_files = fingerprint([_repo_root()/p if _repo_root() and not Path(p).is_absolute() else Path(p)
+                                     for p in old_meta['files']])
             if current_files != old_meta['files'] or old_meta['side'] != session.config['side'] or old_meta['config'] != session.config:
                 raise ValueError('模型、负载或配置已变化，不能混合续采')
         manifest.pop('error', None)
@@ -82,7 +84,7 @@ def main():
     for mode in ('inspect', 'hold', 'sweep', 'batch'):
         p=sub.add_parser(mode)
         p.add_argument('--port', default='openarm', help='默认按 USB 身份查找 openarm；也可指定串口路径')
-        p.add_argument('--config', type=Path, default=ROOT/'config/identification.json')
+        p.add_argument('--config', type=Path, default=config_dir()/'identification.json')
         if mode == 'batch':
             p.add_argument('--resume', type=Path, help='从现有批次目录继续未完成姿态')
         if mode != 'inspect':
@@ -145,9 +147,9 @@ def main():
             if args.mode == 'batch':
                 if args.resume and args.out:
                     raise ValueError('--resume 与 --out 不能同时指定')
-                collect_batch(session, args.resume or args.out or ROOT/'logs/identification'/f'batch_{stamp}', args.load_note, resume=bool(args.resume))
+                collect_batch(session, args.resume or args.out or logs_dir()/'identification'/f'batch_{stamp}', args.load_note, resume=bool(args.resume))
                 return 0
-            path=args.out or ROOT/'logs/identification'/f'{args.mode}_{stamp}.jsonl'
+            path=args.out or logs_dir()/'identification'/f'{args.mode}_{stamp}.jsonl'
             collect(session,path,args.mode,args.label,args.split,args.load_note,getattr(args,'axis',4))
             print(f'已结束并确认失能，日志：{path}')
         return 0

@@ -7,7 +7,9 @@ import json
 from pathlib import Path
 import threading
 import time
-from ir_openarm.commissioning.runtime import hardware,metrology,hold_metrics,ROOT
+from ir_openarm.commissioning.runtime import hardware,metrology,hold_metrics
+from ir_openarm.paths import logs_dir, repo_root as _repo_root
+ROOT = _repo_root()
 
 
 def run_hold(b,seconds,stop,write_sample):
@@ -55,7 +57,7 @@ def main():
     p.add_argument('--no-mirror',action='store_true',help='关闭只读目标/反馈同步窗口')
     args=p.parse_args()
     if not 10<=args.seconds<=60:raise ValueError('hold duration must be 10–60 seconds')
-    out=args.out or ROOT/'logs/lab_hold'/datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+    out=args.out or logs_dir()/'lab_hold'/datetime.now().strftime('%Y%m%d_%H%M%S_%f')
     out.mkdir(parents=True,exist_ok=False);stop=threading.Event()
     from ir_openarm.commissioning.evidence import context
     result=dict(backend='hardware',acceptance_step='read_only_preflight' if args.inspect else 'static_hold',passed=False,context=context())

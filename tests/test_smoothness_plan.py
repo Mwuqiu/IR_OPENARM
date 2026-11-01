@@ -8,7 +8,7 @@ from autonomous_friction_tune import expanded_plan
 class ExpandedPlanTests(unittest.TestCase):
     def test_larger_faster_plan_retains_start_center_and_wrist_bounds(self):
         root=Path(__file__).resolve().parents[1]
-        original=json.loads((root/'logs/friction_probe_ready_20261027/ready_plan.json').read_text())
+        original=json.loads((root/'tests/fixtures/ready_plan.json').read_text())
         p=expanded_plan(original)
         self.assertEqual(p['nodes_rad'][0],original['nodes_rad'][0])
         self.assertEqual(p['center_rad'],original['center_rad'])

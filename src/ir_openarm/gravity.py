@@ -28,8 +28,8 @@ class GravityModel:
         self.side = side
         self._mj = None
         try:
-            import os
-            os.environ.setdefault('MUJOCO_GL', 'disable')
+            # 纯 mj_forward 计算无需 GL；不设置 MUJOCO_GL，避免污染环境变量
+            # （'disable' 不是合法取值，会让子进程渲染路径 AttributeError）。
             import mujoco
             self._mj = mujoco
             self.model = mujoco.MjModel.from_xml_path(str(model_path))

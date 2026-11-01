@@ -22,7 +22,7 @@ cd /Users/wuqiu/Documents/IR_OpenArm
 
 本机 venv 为 Python 3.9，对应 MuJoCo 最高到 `2.3.7`（新版 MuJoCo 要求 Python ≥3.10）。
 MuJoCo 2.3.7 在新版 macOS 上 `import` 时会尝试加载已移除的 OpenGL framework，
-因此**必须设 `MUJOCO_GL=disable` 走无头物理**（脚本已自动设置）。实时 3D 窗口在本机不保证可用，
+因此脚本以无头方式跑物理（不打开 viewer）。实时 3D 窗口在本机不保证可用，
 物理仿真与数据导出不受影响。
 
 ```bash
