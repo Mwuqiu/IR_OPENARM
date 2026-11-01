@@ -12,3 +12,8 @@ native/quest-client/Library/
 native/quest-client/Logs/
 native/quest-client/Temp/
 native/quest-client/build.log
+
+*.egg-info/
+build/
+dist/
+.memory/local/

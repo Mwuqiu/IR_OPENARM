@@ -6,15 +6,22 @@ import ssl
 import time
 from urllib.parse import quote
 import numpy as np
-from .runtime import ROOT
+from ..paths import sim_dir
 
 CASES=('vr_clutch_left','vr_clutch_right','vr_release','vr_tracking_loss','vr_disconnect','vr_reconnect','vr_disable','neck_tracking')
 
 
+def _runtime_dir():
+    sim = sim_dir()
+    if sim is None:
+        raise RuntimeError('sim/ runtime directory unavailable outside the repository')
+    return sim / '.vr-real-runtime'
+
+
 async def capture(seconds=15,host='127.0.0.1',port=8451,cert=None,pair_file=None,event_after=5):
     from websockets.asyncio.client import connect
-    cert=Path(cert or ROOT/'sim/.vr-real-runtime/cert.pem')
-    pair=Path(pair_file or ROOT/'sim/.vr-real-runtime/pairing_token').read_text().strip()
+    cert=Path(cert or _runtime_dir()/'cert.pem')
+    pair=Path(pair_file or _runtime_dir()/'pairing_token').read_text().strip()
     context=ssl.create_default_context(cafile=str(cert))
     uri=f'wss://{host}:{port}/observe?pair={quote(pair)}';rows=[];start=time.monotonic();announced=False
     async with connect(uri,ssl=context,origin=f'https://{host}:{port}',max_size=2**20,open_timeout=5) as ws:

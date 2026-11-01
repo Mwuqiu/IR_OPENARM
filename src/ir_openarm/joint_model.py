@@ -16,9 +16,11 @@ import json
 import math
 from pathlib import Path
 
-CONFIG_DIR = Path(__file__).resolve().parents[1] / 'config'
-REFERENCE_PATH = CONFIG_DIR / 'openarm_v2_reference.json'
-CALIBRATION_PATH = CONFIG_DIR / 'joint_calibration.json'
+from .paths import config_dir
+
+
+def _config_dir():
+    return config_dir()
 
 
 class JointLimitError(ValueError):
@@ -103,23 +105,24 @@ class JointModel:
         return self.specs[motor_id].joint_to_motor(q_joint)
 
     @classmethod
-    def load(cls, inventory, use_measured=True):
+    def load(cls, inventory, use_measured=True, config_path=None):
         """按配置构建。
 
         inventory: {motor_id: {'joint': 'joint1', ...}}，来自 config.load_config()。
         限位来源优先级（取保守交集）：官方参考 ∩ 实测 joint_ranges ∩ 标定文件。
         方向/偏移来源：标定文件 joint_calibration.json；缺省 direction=+1, offset=0。
         """
-        reference = _load_json(REFERENCE_PATH) or {}
+        config_dir = Path(config_path) if config_path else _config_dir()
+        reference = _load_json(config_dir / 'openarm_v2_reference.json') or {}
         ref_joints = reference.get('joints', {})
         # joint 名 -> 官方限位
         ref_by_name = {name: (j.get('lower_rad'), j.get('upper_rad'))
                        for name, j in ref_joints.items()}
 
-        measured = _load_json(CONFIG_DIR.parent / 'joint_ranges.json') if use_measured else None
+        measured = _load_json(config_dir / 'joint_ranges.json') if use_measured else None
         meas_joints = (measured or {}).get('joints', {})
 
-        calib = _load_json(CALIBRATION_PATH) or {}
+        calib = _load_json(config_dir / 'joint_calibration.json') or {}
         calib_joints = calib.get('joints', {})
 
         specs = []

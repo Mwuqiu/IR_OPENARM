@@ -4,10 +4,12 @@ from pathlib import Path
 
 from serial.tools import list_ports
 
-CONFIG = Path(__file__).resolve().parents[1] / 'config/serial_aliases.json'
+from .paths import config_dir
 
 
-def resolve_port(name=None, ports=None, config_path=CONFIG):
+def resolve_port(name=None, ports=None, config_path=None):
+    if config_path is None:
+        config_path = config_dir() / 'serial_aliases.json'
     if name and (name.startswith('/') or name.upper().startswith('COM')):
         return name  # Preserve explicit paths and integration-test serial ports.
     config = json.loads(Path(config_path).read_text())

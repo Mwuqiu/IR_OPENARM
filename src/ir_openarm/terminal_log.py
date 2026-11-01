@@ -27,8 +27,8 @@ class _Tee:
 
 
 def run_logged(main):
-    root = Path(__file__).resolve().parents[1]
-    directory = root / 'logs' / 'terminal'
+    from .paths import logs_dir
+    directory = logs_dir() / 'terminal'
     directory.mkdir(parents=True, exist_ok=True)
     now = datetime.now().astimezone()
     name = Path(sys.argv[0]).stem

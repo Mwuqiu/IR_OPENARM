@@ -14,10 +14,10 @@ import numpy as np
 
 from .controller import Controller
 from .gravity import GravityModel
+from .paths import config_dir, repo_root, sim_dir
 from .safety import ArmState
 from .vendor.damiao.DM_CAN import DM_variable
 
-ROOT = Path(__file__).resolve().parents[1]
 IDS = tuple(range(1, 8))
 
 
@@ -28,8 +28,8 @@ class PosePreparationError(RuntimeError):
         self.frame = frame
 
 
-def settings(path=ROOT / 'config/identification.json'):
-    c = json.loads(Path(path).read_text())
+def settings(path=None):
+    c = json.loads(Path(path or (config_dir() / 'identification.json')).read_text())
     if c['side'] not in ('left', 'right'):
         raise ValueError('side must be left/right')
     for name, upper in (('kp', 150), ('kd', 10), ('torque_limit_nm', 40)):
@@ -58,25 +58,36 @@ def settings(path=ROOT / 'config/identification.json'):
 
 
 def fingerprint(paths):
-    return {str(Path(p).relative_to(ROOT)): hashlib.sha256(Path(p).read_bytes()).hexdigest()
-            for p in paths if Path(p).exists()}
+    root = repo_root()
+    result = {}
+    for p in paths:
+        p = Path(p)
+        if not p.exists():
+            continue
+        try:
+            key = str(p.relative_to(root)) if root else str(p.resolve())
+        except ValueError:
+            key = str(p.resolve())
+        result[key] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return result
 
 
 class IdentificationSession(Controller):
     def __init__(self, bus, config):
         self.config = config
         super().__init__(bus, kp=dict(zip(IDS, config['kp'])), kd=dict(zip(IDS, config['kd'])))
-        self.gravity = GravityModel(model_path=ROOT/'sim/openarm_v2_dual.xml', scale=1.,
+        dual_xml = (sim_dir() or config_dir()) / 'openarm_v2_dual.xml' if (sim_dir() or config_dir()) else None
+        self.gravity = GravityModel(model_path=dual_xml, scale=1.,
                                     side=config['side'], joint_prefix=f'openarm_{config["side"]}_')
         if not self.gravity.available:
             raise RuntimeError(f'gravity model unavailable: {getattr(self.gravity, "_reason", "unknown")}')
         # JointModel's legacy reference table is right-side only. Preserve measured
         # limits and calibration, intersect against the actual selected-side MJCF.
-        reference = json.loads((ROOT/'config/openarm_v2_reference.json').read_text())
+        reference = json.loads((config_dir() / 'openarm_v2_reference.json').read_text())
         # Legacy files contain left-arm measurements. Never apply them to right.
-        self.mapping_paths = ([ROOT/'joint_ranges.json', ROOT/'config/joint_calibration.json']
+        self.mapping_paths = ([config_dir() / 'joint_ranges.json', config_dir() / 'joint_calibration.json']
                               if config['side'] == 'left' else
-                              [ROOT/'joint_ranges_right.json', ROOT/'config/joint_calibration_right.json'])
+                              [config_dir() / 'joint_ranges_right.json', config_dir() / 'joint_calibration_right.json'])
         measured_path, calibration_path = self.mapping_paths
         measured = json.loads(measured_path.read_text()).get('joints', {}) if measured_path.exists() else {}
         calib = json.loads(calibration_path.read_text()).get('joints', {}) if calibration_path.exists() else {}
@@ -221,9 +232,9 @@ def collect(session, path, mode, label, split, load_note, axis=4, stop=None, pro
             'axis': axis if mode == 'sweep' else None, 'start_rad': start,
             'torque_source': 'driver current-based estimate; not output torque sensor',
             'temperature_source': 'not decoded by vendored driver; null, monitor externally',
-            'files': fingerprint([ROOT/'config/robot.json', *session.mapping_paths,
-                                  ROOT/'sim/openarm_v2_dual.xml',
-                                  ROOT/'sim/assets/openarm_v2/manifest.json']),
+            'files': fingerprint([config_dir() / 'robot.json', *session.mapping_paths,
+                                  *(([sim_dir() / 'openarm_v2_dual.xml',
+                                      sim_dir() / 'assets/openarm_v2/manifest.json']) if sim_dir() else [])]),
             'joint_mapping': {str(i): {'direction': session.model[i].direction, 'offset_rad': session.model[i].offset_rad,
                                       'limits': session.ranges[i]} for i in IDS}}
     path = Path(path)

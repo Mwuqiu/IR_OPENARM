@@ -16,11 +16,17 @@ def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def context():
-    root=Path(__file__).resolve().parents[2]
-    names=['config/dual_arm_ports.json','config/vr_hardware.json','config/gravity_drag_left.json',
-           'config/gravity_drag_right.json','config/joint_calibration.json','config/joint_calibration_right.json',
-           'joint_ranges.json','joint_ranges_right.json','sim/vr_config.json','sim/vr_neck_config.json']
-    return {name:sha(root/name) if (root/name).exists() else None for name in names}
+    from ..paths import config_dir, sim_dir
+    cfg = config_dir()
+    sim = sim_dir()
+    names = ['dual_arm_ports.json', 'vr_hardware.json', 'gravity_drag_left.json',
+             'gravity_drag_right.json', 'joint_calibration.json', 'joint_calibration_right.json',
+             'joint_ranges.json', 'joint_ranges_right.json']
+    result = {f'config/{name}': sha(cfg / name) if (cfg / name).exists() else None for name in names}
+    for name in ('vr_config.json', 'vr_neck_config.json'):
+        path = (sim / name) if sim else None
+        result[f'sim/{name}'] = sha(path) if path and path.exists() else None
+    return result
 
 
 def initialize(directory):

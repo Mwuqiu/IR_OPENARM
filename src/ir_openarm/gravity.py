@@ -9,17 +9,19 @@ scale 是整体标度系数：真机有摩擦/线缆/减速器效率，静态重
 标定阶段（单轴重力补偿）实测后填入，默认 1.0。
 """
 import math
-from pathlib import Path
 
-SIM_DIR = Path(__file__).resolve().parents[1] / 'sim'
-MODEL_PATH = SIM_DIR / 'openarm_v2_right.xml'
+from .paths import mjcf_model
+
+
+def _default_model_path(side):
+    return mjcf_model(side)
 
 
 class GravityModel:
     def __init__(self, model_path=None, scale=1.0, arm_ids=range(1, 8), side='right', joint_prefix=''):
         # side 决定用左/右臂模型；左右臂 joint1/joint6 轴相反，重力矩方向不同，务必匹配真机。
         if model_path is None:
-            model_path = SIM_DIR / f'openarm_v2_{side}.xml'
+            model_path = _default_model_path(side)
         self.available = False
         self.scale = scale
         self.arm_ids = tuple(arm_ids)

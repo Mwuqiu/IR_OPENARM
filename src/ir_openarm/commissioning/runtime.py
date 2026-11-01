@@ -6,8 +6,11 @@ import sys
 import time
 import numpy as np
 
-ROOT=Path(__file__).resolve().parents[2]
-sys.path.insert(0,str(ROOT/'sim'))
+from ..paths import config_dir, sim_dir
+
+_SIM = sim_dir()
+if _SIM is not None:
+    sys.path.insert(0, str(_SIM))  # Stage B removes this once sim modules are promoted
 
 
 @contextmanager
@@ -19,9 +22,9 @@ def hardware(log=lambda row:None):
     from ir_openarm.identification import settings
     from ir_openarm.vr_hardware import DualHardwareVR,validate_config
     from vr_core import DualArmVR
-    configs={s:settings(ROOT/f'config/gravity_drag_{s}.json') for s in ('left','right')}
-    ports=resolve_dual_ports(json.loads((ROOT/'config/dual_arm_ports.json').read_text()),list(list_ports.comports()))
-    c=validate_config(json.loads((ROOT/'config/vr_hardware.json').read_text()))
+    configs={s:settings(config_dir()/f'gravity_drag_{s}.json') for s in ('left','right')}
+    ports=resolve_dual_ports(json.loads((config_dir()/'dual_arm_ports.json').read_text()),list(list_ports.comports()))
+    c=validate_config(json.loads((config_dir()/'vr_hardware.json').read_text()))
     with ExitStack() as stack:
         sessions={s:GravityDragSession(stack.enter_context(OpenArmBus(ports[s]['device'],timeout=.08,retries=2)),configs[s]) for s in configs}
         backend=DualHardwareVR(sessions,DualArmVR(task='teleop'),c,log)
