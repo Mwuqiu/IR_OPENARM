@@ -90,6 +90,34 @@ class SafetyTests(unittest.TestCase):
         self.assertIsNone(r)
         self.assertNotEqual(mon.state, ArmState.FAULT)
 
+    def test_tracking_check_uses_joint_frame_on_both_sides(self):
+        """非恒等映射（direction=-1 / offset≠0）下跟踪判定必须同坐标系。
+
+        回归：曾把关节坐标的实际值与电机坐标的目标比较，导致
+        完美跟踪误报、电机卡死漏检。
+        """
+        # direction=-1：关节目标 t 对应电机角 -t。完美跟踪（motor=-t）必须放行。
+        model = JointModel([JointSpec(1, direction=-1, lower_rad=-1.0, upper_rad=1.0, name='joint1')])
+        mon = SafetyMonitor(model, max_tracking_error_rad=math.radians(10))
+        t = math.radians(30)
+        r = mon.check_feedback(1, {'angle_rad': -t, 'state_code': 1}, t)
+        self.assertIsNone(r)
+        # 电机在 m≈+t 卡死（关节角=-t，偏离目标 60°）必须判 TRACKING_ERROR。
+        model = JointModel([JointSpec(1, direction=-1, lower_rad=-1.0, upper_rad=1.0, name='joint1')])
+        mon = SafetyMonitor(model, max_tracking_error_rad=math.radians(10))
+        r = mon.check_feedback(1, {'angle_rad': t, 'state_code': 1}, t)
+        self.assertEqual(r, FaultReason.TRACKING_ERROR)
+        # offset≠0：完美跟踪（motor=t+offset）必须放行，无 2·offset 假误差。
+        model = JointModel([JointSpec(1, offset_rad=0.2, lower_rad=-1.0, upper_rad=1.0, name='joint1')])
+        mon = SafetyMonitor(model, max_tracking_error_rad=math.radians(10))
+        r = mon.check_feedback(1, {'angle_rad': t + 0.2, 'state_code': 1}, t)
+        self.assertIsNone(r)
+        # offset 下真实偏离仍需检出。
+        model = JointModel([JointSpec(1, offset_rad=0.2, lower_rad=-1.0, upper_rad=1.0, name='joint1')])
+        mon = SafetyMonitor(model, max_tracking_error_rad=math.radians(10))
+        r = mon.check_feedback(1, {'angle_rad': -t, 'state_code': 1}, t)
+        self.assertEqual(r, FaultReason.TRACKING_ERROR)
+
 
 class JointModelLoadTests(unittest.TestCase):
     def test_load_from_config_and_reference(self):

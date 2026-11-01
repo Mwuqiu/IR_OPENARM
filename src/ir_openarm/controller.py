@@ -115,7 +115,7 @@ class Controller:
             reason = self.safety.check_feedback(
                 i, st if st is None else
                 {'angle_rad': st['angle_rad'], 'state_code': st['state_code']},
-                None if tgt is None else self.model.joint_to_motor(i, tgt))
+                tgt)
             if reason is not None:
                 self.estop(reason)
                 return reason

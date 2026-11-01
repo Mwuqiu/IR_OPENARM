@@ -218,7 +218,7 @@ class IdentificationSession(Controller):
             if now-row['feedback_monotonic_s'] > self.config['max_feedback_age_s']:
                 raise RuntimeError(f'J{i}: feedback became stale before command')
             spec.check(row['q_rad'], self.safety.limit_margin_rad)
-            reason = self.safety.check_feedback(i, row, spec.joint_to_motor(targets[i]))
+            reason = self.safety.check_feedback(i, row, targets[i])
             if reason:
                 raise RuntimeError(f'J{i}: {reason.value}')
             qm = self.safety.validate_command(i, targets[i])
