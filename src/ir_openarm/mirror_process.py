@@ -1,6 +1,10 @@
 """Optional, one-way log viewer. Rendering never runs in the CAN loop."""
+import os
 import subprocess
+import sys
 from pathlib import Path
+
+from .paths import repo_root
 
 
 def model_metadata(sim, grippers=None):
@@ -25,12 +29,22 @@ def start_mirror(backend, root, log_path, stack, disabled=False):
 
 
 class MirrorProcess:
-    def __init__(self, root, log_path):
-        root,log_path=Path(root),Path(log_path)
+    """只读同步窗口子进程。
+
+    interpreter: 渲染进程解释器，默认 $IR_OPENARM_MIRROR_PYTHON 或 sys.executable
+    （macOS 上需要 viewer 时可显式传 mjpython 路径）。
+    root: 仓库根（含 sim/hardware_mirror.py）；默认经 paths.repo_root() 探测。
+    """
+    def __init__(self, root, log_path, interpreter=None):
+        root = Path(root) if root else repo_root()
+        if root is None:
+            raise RuntimeError('repo root unavailable; pass root explicitly')
+        log_path=Path(log_path)
+        interpreter = interpreter or os.environ.get('IR_OPENARM_MIRROR_PYTHON') or sys.executable
         self.output_path=log_path.with_suffix('.mirror.log')
         self.output=self.output_path.open('x')
         try:
-            self.process=subprocess.Popen([str(root/'.venv-sim/bin/mjpython'),
+            self.process=subprocess.Popen([interpreter,
                 str(root/'sim/hardware_mirror.py'),'--log',str(log_path)],
                 cwd=root,stdin=subprocess.DEVNULL,stdout=self.output,stderr=subprocess.STDOUT)
         except BaseException:

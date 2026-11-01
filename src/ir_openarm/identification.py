@@ -72,9 +72,38 @@ def fingerprint(paths):
     return result
 
 
+def _default_log(message):
+    print(message, flush=True)
+
+
+def _default_confirm(prompt):
+    """stdin 确认：回车继续，输入任意文字或 Ctrl+C/EOF 取消。"""
+    _default_log(prompt)
+    try:
+        return not input().strip()
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
+def _default_stop_watcher(stop, support_ready, release_confirmed):
+    """stdin 停止监听：首次回车=停止，承托就绪后回车=确认释放。"""
+    try:
+        input()
+    except EOFError:
+        stop.set()
+        return
+    if support_ready.is_set():
+        release_confirmed.set()
+    else:
+        stop.set()
+
+
 class IdentificationSession(Controller):
-    def __init__(self, bus, config):
+    def __init__(self, bus, config, confirm=None, log=None):
         self.config = config
+        # 交互回调注入：CLI 传 stdin 实现，ROS/自动化传自定义实现。
+        self.confirm = confirm or _default_confirm
+        self.log = log or _default_log
         super().__init__(bus, kp=dict(zip(IDS, config['kp'])), kd=dict(zip(IDS, config['kd'])))
         dual_xml = (sim_dir() or config_dir()) / 'openarm_v2_dual.xml' if (sim_dir() or config_dir()) else None
         self.gravity = GravityModel(model_path=dual_xml, scale=1.,
@@ -218,8 +247,18 @@ def sweep(t, amplitude_rad, period_s):
     return .5*amplitude_rad*(1-math.cos(w*t)), .5*amplitude_rad*w*math.sin(w*t)
 
 
-def collect(session, path, mode, label, split, load_note, axis=4, stop=None, program=None):
+def collect(session, path, mode, label, split, load_note, axis=4, stop=None, program=None,
+            confirm=None, log=None, stop_watcher=None):
+    """采集主流程；交互全部经回调注入（默认保持 stdin/print 行为）。
+
+    confirm(prompt)->bool：使能前人工确认；log(str)：进度提示；
+    stop_watcher(stop, support_ready, release_confirmed)：在守护线程中运行的停止监听。
+    ROS/自动化场景传入自定义实现（无 stdin）。
+    """
     c = session.config
+    confirm = confirm or session.confirm
+    log = log or session.log
+    stop_watcher = stop_watcher or _default_stop_watcher
     stop = stop or threading.Event()
     pre = session.preflight()
     start = {i: pre[i]['q_rad'] for i in IDS}
@@ -232,7 +271,7 @@ def collect(session, path, mode, label, split, load_note, axis=4, stop=None, pro
             'axis': axis if mode == 'sweep' else None, 'start_rad': start,
             'torque_source': 'driver current-based estimate; not output torque sensor',
             'temperature_source': 'not decoded by vendored driver; null, monitor externally',
-            'files': fingerprint([config_dir() / 'robot.json', *session.mapping_paths,
+            'files': fingerlog([config_dir() / 'robot.json', *session.mapping_paths,
                                   *(([sim_dir() / 'openarm_v2_dual.xml',
                                       sim_dir() / 'assets/openarm_v2/manifest.json']) if sim_dir() else [])]),
             'joint_mapping': {str(i): {'direction': session.model[i].direction, 'offset_rad': session.model[i].offset_rad,
@@ -249,22 +288,21 @@ def collect(session, path, mode, label, split, load_note, axis=4, stop=None, pro
     meta_written = False
     with path.open('x') as out:
         try:
-            print(f'本次 {mode}，重力比例 {c["gravity_scale"]}；负载：{load_note}；姿态：{label}。', flush=True)
+            log(f'本次 {mode}，重力比例 {c["gravity_scale"]}；负载：{load_note}；姿态：{label}。')
             if 'gravity_scales' in c:
-                print(f'逐轴重力比例 J1–J7：{c["gravity_scales"]}（覆盖统一比例，渐入生效）', flush=True)
+                log(f'逐轴重力比例 J1–J7：{c["gravity_scales"]}（覆盖统一比例，渐入生效）')
             if mode == 'drag':
-                print('拖动补偿：Kp=0，仅重力+阻尼，不锁定起始姿态。请持续承托至record阶段，再慢速拖动；补偿未标定，松手不保证悬停。', flush=True)
-                print('回车/Ctrl+C或保护触发会失能；请保留防坠支撑，结束先承托再回车。', flush=True)
+                log('拖动补偿：Kp=0，仅重力+阻尼，不锁定起始姿态。请持续承托至record阶段，再慢速拖动；补偿未标定，松手不保证悬停。')
+                log('回车/Ctrl+C或保护触发会失能；请保留防坠支撑，结束先承托再回车。')
             else:
-                print('请承托手臂；退出将失能。稳定后才撤承托，记录阶段不可有人手/支撑接触；不稳立即回车停止。', flush=True)
-            print(f'本次将使能{"左臂" if c["side"] == "left" else "右臂"}。承托好手臂，按回车确认；Ctrl+C 或输入其他文字取消：', flush=True)
-            if input().strip():
+                log('请承托手臂；退出将失能。稳定后才撤承托，记录阶段不可有人手/支撑接触；不稳立即回车停止。')
+            if not confirm(f'本次将使能{"左臂" if c["side"] == "left" else "右臂"}。承托好手臂，按回车确认；Ctrl+C 或输入其他文字取消：'):
                 raise RuntimeError('cancelled before enabling')
-            print('确认已收到；仍未使能。请重新托稳，倒计时结束后'+('进入重力+阻尼模式，不锁位置。' if mode == 'drag' else '采集当前位置作为保持目标。'), flush=True)
+            log('确认已收到；仍未使能。请重新托稳，倒计时结束后'+('进入重力+阻尼模式，不锁位置。' if mode == 'drag' else '采集当前位置作为保持目标。'))
             for remaining in (3, 2, 1):
                 if stop.is_set():
                     raise RuntimeError('operator stop before enabling')
-                print(f'{remaining}…', flush=True)
+                log(f'{remaining}…')
                 time.sleep(1.)
             if stop.is_set():
                 raise RuntimeError('operator stop before enabling')
@@ -288,17 +326,7 @@ def collect(session, path, mode, label, split, load_note, axis=4, stop=None, pro
             session.enable()
             support_ready = threading.Event()
             release_confirmed = threading.Event()
-            def waiter():
-                try:
-                    input()
-                except EOFError:
-                    stop.set()
-                    return
-                if support_ready.is_set():
-                    release_confirmed.set()
-                else:
-                    stop.set()
-            threading.Thread(target=waiter, daemon=True).start()
+            threading.Thread(target=stop_watcher, args=(stop, support_ready, release_confirmed), daemon=True).start()
             t0 = last = time.monotonic()
             startup = c['ramp_s']+c['settle_s']
             record = (program.duration_s if program is not None else
@@ -319,9 +347,9 @@ def collect(session, path, mode, label, split, load_note, axis=4, stop=None, pro
                 if phase != previous_phase:
                     if phase == 'await_support':
                         support_ready.set()
-                        print(('拖动观察结束，仍为重力+阻尼，不锁位置。' if mode == 'drag' else '采集完成，继续使能保持。')+'请先可靠承托手臂，再按回车确认失能；不要离开。故障仍会立即失能。', flush=True)
+                        log(('拖动观察结束，仍为重力+阻尼，不锁位置。' if mode == 'drag' else '采集完成，继续使能保持。')+'请先可靠承托手臂，再按回车确认失能；不要离开。故障仍会立即失能。')
                     else:
-                        print(f'阶段：{phase}'+(('；渐入已完成，可以慢速手动拖动。' if mode == 'drag' else '；开始记录，保持无人接触。') if phase=='record' else '；观察稳定性，不稳按回车。'), flush=True)
+                        log(f'阶段：{phase}'+(('；渐入已完成，可以慢速手动拖动。' if mode == 'drag' else '；开始记录，保持无人接触。') if phase=='record' else '；观察稳定性，不稳按回车。'))
                     previous_phase = phase
                 scale = c['gravity_scale'] * .5*(1-math.cos(math.pi*min(1.,elapsed/c['ramp_s'])))
                 target, velocity = dict(start), dict.fromkeys(IDS, 0.)
@@ -360,7 +388,7 @@ def collect(session, path, mode, label, split, load_note, axis=4, stop=None, pro
                         if abs(row['dq_rad_s']) > c['velocity_limit_rad_s']:
                             warning = f'J{i} 已确认失能，但仍有运动：{row["dq_rad_s"]:.3f} rad/s，请可靠承托。'
                             disable_warnings.append(warning)
-                            print(warning, flush=True)
+                            log(warning)
                 except Exception as exc:
                     disabled = False
                     disable_errors.append(f'失能回读：{type(exc).__name__}: {exc}')

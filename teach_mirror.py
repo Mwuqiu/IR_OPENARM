@@ -5,20 +5,16 @@
 同时追踪每轴关节角的最小/最大值。Ctrl+C 或关窗退出时写 joint_ranges.json。
 
 macOS 必须用 mjpython 启动（窗口要求）：
-    cd /Users/wuqiu/Documents/IR_OpenArm
-    .venv-sim/bin/mjpython sim/teach_mirror.py --port /dev/cu.usbmodem00000000050C1 --side left
+    .venv/bin/mjpython teach_mirror.py --port /dev/cu.usbmodem00000000050C1 --side left
 
 只读、不使能、不发任何运动指令。电机角经 joint_model 换算为关节角后喂给仿真。
 """
 import argparse
 import json
 import math
-import os
 import sys
 import time
 from pathlib import Path
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import mujoco
 import mujoco.viewer
@@ -26,10 +22,11 @@ import mujoco.viewer
 from ir_openarm.bus import OpenArmBus
 from ir_openarm.config import load_config
 from ir_openarm.joint_model import JointModel
+from ir_openarm.paths import config_dir, mjcf_model, sim_dir
 
 ARM_IDS = tuple(range(1, 8))
-SIM_DIR = Path(__file__).resolve().parent
-OUT = Path('joint_ranges.json')
+SIM_DIR = sim_dir()
+OUT = config_dir() / 'joint_ranges.json'
 
 
 def main():
@@ -49,7 +46,7 @@ def main():
         joint_name = lambda i: f'openarm_{args.side}_joint{i}'
         build_hint = '.venv-sim/bin/python sim/build_dual.py'
     else:
-        model_path = SIM_DIR / f'openarm_v2_{args.side}.xml'
+        model_path = Path(mjcf_model(args.side))
         joint_name = lambda i: f'joint{i}'
         build_hint = f'.venv/bin/python sim/build_model.py --side {args.side}'
     if not model_path.exists():

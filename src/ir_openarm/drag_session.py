@@ -37,10 +37,10 @@ class GravityDragSession(IdentificationSession):
         signature = tuple(warnings)
         now = time.monotonic()
         if warnings and (now-self._warning_time>1 or signature!=self._warning_signature):
-            print(self.config['side']+' 软件限位提示（继续补偿，不因限位失能）：'+json.dumps(warnings,ensure_ascii=False),flush=True)
+            self.log(self.config['side']+' 软件限位提示（继续补偿，不因限位失能）：'+json.dumps(warnings,ensure_ascii=False))
             self._warning_time = now
         elif not warnings and self._warning_signature:
-            print(self.config['side']+' 关节已回到软件限位余量内。',flush=True)
+            self.log(self.config['side']+' 关节已回到软件限位余量内。')
         self._warning_signature = signature
         return warnings
 

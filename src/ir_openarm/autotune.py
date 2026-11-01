@@ -52,9 +52,10 @@ def metrics(samples, motion_s, requested_hz):
 
 class AutoTuneProgram:
     """Baseline + four nearby candidates + held-out baseline/winner comparison."""
-    def __init__(self, config, axis=4):
+    def __init__(self, config, axis=4, log=None):
         if axis not in IDS:
             raise ValueError('axis must be 1..7')
+        self.log = log or (lambda message: print(message, flush=True))
         self.config = copy.deepcopy(config)
         self.axis = axis
         self.base = (float(config['kp'][axis-1]), float(config['kd'][axis-1]))
@@ -91,8 +92,8 @@ class AutoTuneProgram:
         result = {'trial': self.current, 'kind': 'search' if self.current < 5 else 'validation',
                   'kp': self.gains[0], 'kd': self.gains[1], 'metrics': m}
         self.results.append(result)
-        print(f'本组完成：RMS={m["rms_deg"]:.3f}°，最大误差={m["max_error_deg"]:.3f}°，'
-              f'停止段速度RMS={m["stop_velocity_rms_rad_s"]:.4f} rad/s', flush=True)
+        self.log(f'本组完成：RMS={m["rms_deg"]:.3f}°，最大误差={m["max_error_deg"]:.3f}°，'
+              f'停止段速度RMS={m["stop_velocity_rms_rad_s"]:.4f} rad/s')
 
     def step(self, session, frame, start, t):
         target, velocity = dict(start), dict.fromkeys(IDS, 0.)
@@ -111,15 +112,15 @@ class AutoTuneProgram:
             self.current = index
             if index >= len(self.durations):
                 self.finished = True
-                print('搜索及独立轨迹复测完成。恢复原参数保持，先承托，再按回车失能。', flush=True)
+                self.log('搜索及独立轨迹复测完成。恢复原参数保持，先承托，再按回车失能。')
             else:
                 if index == 5:
                     self.selected = min(self.results[:5], key=lambda r: r['metrics']['score'])
                 self.gains = self.candidates[index] if index < 5 else (
                     self.base if index == 5 else (self.selected['kp'], self.selected['kd']))
-                print(f'[{index+1}/7] {"搜索" if index < 5 else "独立轨迹复测"} '
+                self.log(f'[{index+1}/7] {"搜索" if index < 5 else "独立轨迹复测"} '
                       f'J{self.axis} Kp={self.gains[0]:.3f}, Kd={self.gains[1]:.3f}；'
-                      '运动阶段不要接触机械臂。', flush=True)
+                      '运动阶段不要接触机械臂。')
         if self.finished:
             session.kp[self.axis], session.kd[self.axis] = self.base
             return target, velocity
