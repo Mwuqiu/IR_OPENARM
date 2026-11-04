@@ -126,6 +126,11 @@ def main():
                 # between the pre-enable plan and enable's capture.
                 approach=plan_approach(sim,case,clear)
                 event(dict(kind='approach_final',plan=approach))
+                # Recapture: position hold has steady-state droop (~4 mrad on
+                # right J4) versus the command captured at enable, which the
+                # 1 mrad handoff check rejects. The approach must start from
+                # where the arm actually is now.
+                backend.reset_targets()
                 # Planning above ran with the arm holding; like enable()'s own
                 # serial transactions, restart the cycle-deadline clock before
                 # streaming resumes instead of tripping on the planned pause.
