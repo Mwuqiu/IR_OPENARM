@@ -47,7 +47,7 @@ USB 已连接并允许调试时，在电脑点「启动手柄采集（Quest USB�
 
 保留了原机械臂主体的碰撞关闭设置；新启用的是任务物体、桌面、篮壁和简化夹爪指垫之间的碰撞。本版没有完整的机械臂自碰撞或全身桌面避碰。头显画面是同一场景的视频屏幕。
 
-模型生成脚本 `build_dual.py` 会调用 `build_task_scene.py` 重建任务组件；参数固定在该任务脚本中。任务逻辑为 `pick_place.py`，测试为 `tests/test_pick_place.py`。已用物理步进验证完整的双指接触→抬起→搬运→释放→入篮成功与重置过程。
+模型生成脚本 `build_dual.py` 会调用 `build_task_scene.py` 重建任务组件；参数固定在该任务脚本中。任务逻辑为 `ir_openarm/pick_place.py`，测试为 `tests/test_pick_place.py`。已用物理步进验证完整的双指接触→抬起→搬运→释放→入篮成功与重置过程。
 
 ## 固定环境与启动
 

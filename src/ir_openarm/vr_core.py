@@ -69,7 +69,7 @@ class DualArmVR:
             raise ValueError('unknown reference mode')
         self.heading_calibration = None
         if self.config.get('reference_mode') == 'calibrated':
-            from heading_calibration import HeadingCalibration
+            from .heading_calibration import HeadingCalibration
             self.heading_calibration = HeadingCalibration(self.config.get('calibration_method', 'motion'))
         self.task_name = task or self.config.get('task', 'teleop')
         if self.task_name not in ('teleop', 'pick-place'):
@@ -124,7 +124,7 @@ class DualArmVR:
                                   trigger_input_valid=False, trigger_value=0.)
         mujoco.mj_forward(self.model, self.data)
         self.last_receive = -math.inf
-        from pick_place import PickPlaceTask
+        from .pick_place import PickPlaceTask
         self.task = PickPlaceTask(self) if mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, 'task_cube') >= 0 else None
         self.startup = None
         self.mode = 'hold' if self.heading_calibration is not None else 'vr'
@@ -133,7 +133,7 @@ class DualArmVR:
         if start_at_zero:
             if self.task is not None:
                 raise ValueError('zero startup belongs to the empty teleop scene; table task starts ready')
-            from joint_trajectory import ReadyTransition
+            from .joint_trajectory import ReadyTransition
             self.startup = ReadyTransition(self, self.config.get('startup_duration_s', 12.))
             if self.heading_calibration is not None:
                 self.startup.completion_mode = 'hold'
@@ -186,7 +186,7 @@ class DualArmVR:
             elif action in ('ready', 'zero'):
                 if any(np.max(np.abs(self.data.qvel[a['dof']])) > .15 for a in self.arms.values()):
                     raise ValueError('请先保持并等待手臂停稳，再执行姿态切换。')
-                from joint_trajectory import JointTransition
+                from .joint_trajectory import JointTransition
                 targets = {s: (np.zeros(7) if action == 'zero' else a['home'].copy()) for s, a in self.arms.items()}
                 delta = max(float(np.max(np.abs(targets[s]-self.data.qpos[a['q']]))) for s, a in self.arms.items())
                 duration = max(12., 1.875*delta/.2, math.sqrt((10/math.sqrt(3))*delta/.5))

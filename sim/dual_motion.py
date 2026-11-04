@@ -10,7 +10,7 @@ import mujoco
 import numpy as np
 
 from ir_openarm.vr_core import DualArmVR, SIM_DIR
-from joint_trajectory import quintic
+from ir_openarm.joint_trajectory import quintic
 
 
 class Choreography:
