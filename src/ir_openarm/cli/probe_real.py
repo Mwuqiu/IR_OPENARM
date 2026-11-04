@@ -120,13 +120,16 @@ def main():
                 shutdown.wait(max(0,period-(time.monotonic()-now)))
             if recovery is not None:
                 run_recovery(backend,recovery,shutdown,mirror)
+            if args.approach_start:
+                # Re-plan from the actual enabled pose: a limp joint (J4 is
+                # the usual case) can sag past the 1 mrad handoff tolerance
+                # between the pre-enable plan and enable's capture.
                 approach=plan_approach(sim,case,clear)
-                event(dict(kind='approach_after_recovery',plan=approach))
+                event(dict(kind='approach_final',plan=approach))
                 # Planning above ran with the arm holding; like enable()'s own
                 # serial transactions, restart the cycle-deadline clock before
                 # streaming resumes instead of tripping on the planned pause.
                 backend.last_tick=None
-            if args.approach_start:
                 reached=run_approach(backend,case,approach,clear,shutdown,record_approach,mirror)
                 result['approach_reached']=reached
                 if not reached:
