@@ -88,8 +88,6 @@ def main():
     print(f'Quest 浏览器打开 https://{local_ip()}:{args.port}，确认本地证书，点击进入 VR。', flush=True)
     if sim.config.get('interaction_mode') == 'continuous':
         print('仅仿真：开始时双手松握静止自动校准一次；握把按住连续跟随，松开保持。A/B/X/Y无动作。仿真角落显示中文状态。', flush=True)
-    elif hasattr(sim, 'preview_targets'):
-        print('仅仿真：X静止采样→Y确认朝向；握把编辑目标→松开冻结；A执行双臂目标，B停止。电脑打开 ?console=1，Quest打开 ?input=1。', flush=True)
     else:
         print('先松开两侧握把，再按住控制；扳机张开夹爪。松手/断线保持。仅仿真，'+('Ctrl+C退出。' if args.no_viewer else '关窗退出。'), flush=True)
     if sim.startup:
@@ -125,7 +123,7 @@ def main():
                 viewer.cam.distance = 1.65
                 # For heading calibration, view from behind the robot: +X
                 # goes forward into the scene, +Y appears on screen left.
-                viewer.cam.azimuth = 25 if hasattr(sim, 'preview_targets') else 0 if sim.heading_calibration is not None else 220
+                viewer.cam.azimuth = 0 if sim.heading_calibration is not None else 220
                 viewer.cam.elevation = -40 if sim.heading_calibration is not None else -28
                 viewer.cam.lookat[:] = [.25, .05, .39]
                 if continuous_view:

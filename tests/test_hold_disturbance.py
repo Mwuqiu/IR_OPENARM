@@ -5,7 +5,7 @@ from unittest.mock import patch
 import numpy as np
 
 from tests.test_continuous_control import CONFIG, align, target_packet
-from tests.test_preview_control import frame
+from tests.vr_driver import frame
 from continuous_control import ContinuousDualArmVR
 from hold_disturbance_probe import run
 

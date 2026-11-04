@@ -16,19 +16,9 @@
 <section id="heading-calibration" class="notice" hidden>
 <div><strong>对齐操作者与机器人方向</strong><br><span id="calibration-status">两侧握把松开，右手放在身前，记录起点；再把右手水平向前伸15–20厘米，确认前方。</span></div>
 <button id="calibrate-start" class="pill">① 记录起点</button>
-<button id="calibrate-head" class="pill" hidden>戴头显平视采样</button>
 <button id="calibrate-finish" class="pill">② 确认前方</button>
 </section>
-<section id="preview-controls" hidden class="stat">
-<strong>先摆目标，再执行</strong><p>握把只拖动对应目标，松开后冻结；双握把松开后，右手 A 执行两个目标，B 停止。左手 X 重新采样、Y 确认或返回预览。</p>
-<p>粗亮坐标轴是目标：红 X、绿 Y、蓝 Z；短暗轴是实际末端。拖动手柄改变位置，转动手柄改变姿态。</p>
-<div id="preview-left"></div><div id="preview-right"></div><p id="preview-status" role="status"></p>
-<button id="preview_mode" class="pill">继续编辑目标 / Y</button>
-<button id="preview_reset" class="pill">目标归到当前末端</button>
-<button id="preview_execute" class="pill primary">执行双臂目标 / A</button>
-<button id="yaw_left" class="pill">映射方向 +5°</button><button id="yaw_right" class="pill">映射方向 −5°</button>
-<p class="sub">调整方向会把目标归到当前末端。执行使用平滑关节路径，末端不保证走直线；目标不可达或路径检查不通过时，两臂都不执行。</p>
-</section>
+
 <p id="view-help" class="note" role="status">透视使用头显自带相机，无需机器人相机。正在检测浏览器支持…</p>
 <section class="stats" aria-label="机器人状态"><div class="stat"><small>当前模式</small><strong id="mode-label">等待反馈</strong></div><div class="stat"><small>双臂执行器</small><strong id="enabled-label">—</strong></div><div class="stat"><small>重力前馈</small><strong id="gravity-label">—</strong></div><div class="stat"><small>手柄接管</small><strong id="clutch-label">等待输入</strong></div></section>
 <div id="status" class="notice" role="status">连接后显示真实仿真状态。按钮操作以服务端反馈为准。</div>

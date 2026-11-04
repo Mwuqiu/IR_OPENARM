@@ -12,8 +12,8 @@ class InputRecorder:
 
     def capture(self, sim, packets, now):
         if self.origin is None:
-            preview = sim.config.get('interaction_mode') in ('preview_execute', 'continuous')
-            if sim.mode not in (('hold', 'preview', 'vr') if preview else ('vr',)) or sim.startup is not None or any(a['engaged'] for a in sim.arms.values()):
+            continuous = sim.config.get('interaction_mode') == 'continuous'
+            if sim.mode not in (('hold', 'vr') if continuous else ('vr',)) or sim.startup is not None or any(a['engaged'] for a in sim.arms.values()):
                 return
             if not packets:
                 return
@@ -26,7 +26,7 @@ class InputRecorder:
                 'config': config, 'initial_qpos': sim.data.qpos.tolist(),
                 'initial_qvel': sim.data.qvel.tolist(), 'initial_physics_s': float(sim.data.time),
                 'initial_mode': sim.mode,
-                'initial_preview_targets': ({s: [p.tolist(), r.tolist()] for s, (p, r) in sim.preview_targets.items()} if preview else None),
+                'initial_preview_targets': ({s: [p.tolist(), r.tolist()] for s, (p, r) in sim.preview_targets.items()} if continuous else None),
                 'initial_heading': ({'basis': sim.fixed_basis.tolist(), 'key': list(sim.heading_calibration.key)}
                     if sim.heading_calibration is not None and sim.fixed_basis is not None else None)})+'\n')
         for packet, received in packets:

@@ -5,9 +5,7 @@ let pair=new URLSearchParams(location.hash.slice(1)).get('pair')||'';
 try{pair=pair||localStorage.getItem('openarm-pair')||'';}catch(e){}
 let ws,telemetry={},receivedAt=0,connected=false,pending=null,session=null,space=null,sessionId=uuid();
 let gl=null,layer=null,program=null,screenAnchor=null,lastSent=0,lastResetButton=false,panelLast=0;
-const previewButtons={};
 function continuous(){return !hardware()&&telemetry.input?.interaction_mode==='continuous';}
-function staged(){return !hardware()&&telemetry.input?.interaction_mode==='preview_execute';}
 let xrMode=null,xrBusy=false,inputSequence=0,referenceEpoch=0;
 const observing=typeof location.search==='string'&&new URLSearchParams(location.search).get('observe')==='1';
 const inputOnly=typeof location.search==='string'&&new URLSearchParams(location.search).get('input')==='1';
@@ -31,7 +29,7 @@ const fragment='precision mediump float;varying vec2 texUV;uniform sampler2D scr
 const activeModes={enable:'hold',gravity:'gravity',vr:'vr',hold:'hold',ready:'moving_ready',zero:'moving_zero',disable:'disabled'};
 function hardware(){return telemetry.control?.backend==='hardware';}
 function fresh(){return connected&&receivedAt>0&&performance.now()-receivedAt<1800;}
-function can(action){return !observing&&(!desktopConsole||hardware()||['status','hold','vr','ready','stop','disable','reset_task','recalibrate','calibrate_start','calibrate_finish','calibrate_neutral','calibrate_head','preview_mode','preview_reset','preview_execute','yaw_left','yaw_right'].includes(action))&&fresh()&&(telemetry.control?.allowed_actions||[]).includes(action)&&(!pending||['hold','disable','input_pause'].includes(action));}
+function can(action){return !observing&&(!desktopConsole||hardware()||['status','hold','vr','ready','stop','disable','reset_task','recalibrate','calibrate_start','calibrate_finish'].includes(action))&&fresh()&&(telemetry.control?.allowed_actions||[]).includes(action)&&(!pending||['hold','disable','input_pause'].includes(action));}
 function transmit(value){if(ws?.readyState===WebSocket.OPEN&&ws.bufferedAmount<16384){ws.send(JSON.stringify({session:sessionId,...value}));return true;}return false;}
 function sendAction(action,inputStarted=false){
  if(action==='exit_xr'){holdIfEnabled();session?.end().catch(e=>{connectionIssue=e.message;renderStatus();});return;}
@@ -91,17 +89,6 @@ function checkHardwareCalibration(){
  }
 }
 // Edge only: a button held at entry/reconnect/tracking recovery cannot execute.
-function previewButtonAction(hand, buttons, valid){
- if(!staged()||!valid){delete previewButtons[hand];return null;}
- const current=[!!buttons[4]?.pressed,!!buttons[5]?.pressed],previous=previewButtons[hand];
- previewButtons[hand]=current;
- if(!previous)return null;
- if(hand==='right'&&current[1]&&!previous[1])return 'hold';
- if(hand==='right'&&current[0]&&!previous[0])return 'preview_execute';
- if(hand==='left'&&current[0]&&!previous[0])return 'calibrate_neutral';
- if(hand==='left'&&current[1]&&!previous[1])return telemetry.input?.calibration?.aligned?'preview_mode':'calibrate_finish';
- return null;
-}
 function resetTask(){if(telemetry.task)sendAction('reset_task');}
 for(const a of P.actions){
  const button=document.createElement('button');button.className='control'+(a.id==='disable'?' danger':'');button.id='action-'+a.id;
@@ -133,23 +120,12 @@ function renderStatus(){
  const tracked=source?.connected!==false&&age!==null&&age!==undefined&&age<300;
  $('#input-diagnostics').hidden=!hardware();
  $('#input-diagnostics').textContent=inputIssue||(pending?.kind==='start_input'?'正在通过 USB 启动 Quest 手柄采集…':!source?.xr_active?'XR 未启动 · 手柄位姿帧为零，请点击「启动手柄采集」。':source.visibility!=='visible'?'XR 暂停：'+source.visibility+' · 等待恢复前台追踪。':`XR 已启动 · 位姿帧 ${source.pose_frames||0} · 左 ${tracked&&source.hands?.left?'有效':'未追踪'} / 右 ${tracked&&source.hands?.right?'有效':'未追踪'} · ${age==null?'等待首帧':Math.round(age)+'ms 前更新'}`);
- $('#calibrate-start').disabled=!can(staged()?'calibrate_neutral':'calibrate_start');
- $('#calibrate-start').textContent=staged()?'① 双手静止采样 / X':'① 记录起点';
+ $('#calibrate-start').disabled=!can('calibrate_start');
+ $('#calibrate-start').textContent='① 记录起点';
  $('#calibrate-finish').disabled=!can('calibrate_finish')||!['move_forward','candidate'].includes(calibration?.stage);
- $('#calibrate-finish').textContent=staged()?'② 确认朝向 / Y':'② 确认前方';
- $('#calibrate-head').hidden=!staged();$('#calibrate-head').disabled=!can('calibrate_head');
- $('#calibration-status').textContent=staged()
-  ?calibration?.aligned?'朝向已锁定。先只看目标，依次检查前、左、上及旋转；退出 XR / 重新定位后需重做。':calibration?.message||'双手在身前等高、肩宽分开，不要交叉；松开握把，X 开始静止采样，约1秒后 Y 确认。'
-  :calibration?.aligned?'朝向已对齐并锁定。选择 VR 遥操作，再松握接管；重新进入 XR 或重定位后需重做。':calibration?.stage==='move_forward'?'保持两侧握把松开，右手水平向前移动15–20厘米并停住，再点“确认前方”。':'尚未对齐，禁止遥操作。两侧握把松开，右手放在身前，再点“记录起点”。';
- $('#preview-controls').hidden=!staged();
- for(const action of ['preview_mode','preview_reset','preview_execute','yaw_left','yaw_right'])$('#'+action).disabled=!can(action);
- const validation=telemetry.preview?.validation;
- $('#preview-status').textContent=!staged()?'':telemetry.preview?.validation_pending?'目标已改变，正在检查位置与姿态…':validation?.accepted?'目标位置与姿态可达；按 A 时仍会检查双臂完整路径。':(validation?.reasons||['等待目标检查']).join('；');
- if(staged())for(const side of ['left','right']){
-  const target=telemetry.preview?.targets?.[side],err=validation?.errors?.[side];
-  $('#preview-'+side).textContent=(side==='left'?'左目标':'右目标')+(target?' · XYZ '+target.position_m.map(v=>(v*100).toFixed(1)).join(' / ')+' cm':'')+(err?' · IK '+err.position_mm.toFixed(1)+' mm / '+err.rotation_deg.toFixed(1)+'°':'');
- }
- $('#operation-help').textContent=continuous()?'开始时松握静止自动校准 · 握把按住持续跟随 / 松开保持 · 扳机扣下闭合、松开张开 · A/B/X/Y 无动作':staged()?'握把：只编辑目标 · 松开：冻结目标 · 右 A：执行双臂 · 右 B：停止 · 左 X：校准采样 · 左 Y：确认 / 返回预览':'握把：对应臂跟随 / 松开保持 · 扳机：逐渐张开夹爪';
+ $('#calibrate-finish').textContent='② 确认前方';
+ $('#calibration-status').textContent=calibration?.aligned?'朝向已对齐并锁定。选择 VR 遥操作，再松握接管；重新进入 XR 或重定位后需重做。':calibration?.stage==='move_forward'?'保持两侧握把松开，右手水平向前移动15–20厘米并停住，再点“确认前方”。':'尚未对齐，禁止遥操作。两侧握把松开，右手放在身前，再点“记录起点”。';
+ $('#operation-help').textContent=continuous()?'开始时松握静止自动校准 · 握把按住持续跟随 / 松开保持 · 扳机扣下闭合、松开张开 · A/B/X/Y 无动作':'握把：对应臂跟随 / 松开保持 · 扳机：逐渐张开夹爪';
  $('#connection').textContent=isFresh?'● 已连接':connected?'反馈超时':'未连接';$('#connection').classList.toggle('online',isFresh);
  $('#scene-label').textContent=hardware()?'双臂真机 / 实测关节反馈':telemetry.scene==='pick-place'?'任务二 / 桌面取放':'任务一 / 双臂遥操作 · 空场景';
  $('#backend-label').textContent=isFresh?(hardware()?'真机已连接 · J1–J7':'仅仿真 · 真机未接入'):'等待后端确认';
@@ -165,11 +141,11 @@ function renderStatus(){
  $('#mode-label').textContent=isFresh?(continuous()&&c.mode==='vr'?'持续跟随 · 握把接管':P.modes[c.mode]||'等待反馈'):'等待反馈';
  $('#enabled-label').textContent=isFresh?(c.enabled?'已使能':hardware()&&!c.disabled_confirmed?'失能未确认':'已失能'):'—';$('#enabled-label').classList.toggle('good',isFresh&&c.enabled);
  $('#gravity-label').textContent=isFresh?(c.gravity_enabled?'已开启 · 模型前馈':hardware()&&!c.disabled_confirmed?'未确认':'已关闭'):'—';
- $('#clutch-label').textContent=staged()&&isFresh?['left','right'].map(s=>(s==='left'?'左 ':'右 ')+(telemetry.preview?.hands?.[s]?.valid?(telemetry.preview.hands[s].grip?'拖动目标':'松开'):'未追踪')).join(' / '):isFresh?['left','right'].map(s=>(s==='left'?'左 ':'右 ')+(telemetry[s]?.tracking_pause?'暂停·有支撑':telemetry[s]?.engaged?'跟随':'松开')).join(' / '):'等待输入';
+ $('#clutch-label').textContent=isFresh?['left','right'].map(s=>(s==='left'?'左 ':'右 ')+(telemetry[s]?.tracking_pause?'暂停·有支撑':telemetry[s]?.engaged?'跟随':'松开')).join(' / '):'等待输入';
  for(const side of ['left','right'])$('#joints-'+side).textContent=(telemetry[side]?.joint_deg||Array(7).fill('—')).map((q,i)=>`J${i+1} ${q}°`).join('　');
  $('#task-help').hidden=!telemetry.task;
  if(continuous()&&telemetry.task)$('#task-help').textContent='抓方块：张开夹爪，对准方块两侧后逐渐扣扳机；两指接触后辅助夹持。移动到篮子上方，松扳机释放。电脑 C 重新校准、R 重置方块；A/B/X/Y 无动作。';
- for(const a of P.actions){const b=$('#action-'+a.id);b.disabled=!can(a.id);b.hidden=a.id==='reset_task'&&!telemetry.task||continuous()&&['ready','zero','gravity','disable'].includes(a.id)||staged()&&['vr','gravity','zero','ready','disable'].includes(a.id);b.classList.toggle('active',isFresh&&activeModes[a.id]===c.mode&&a.id!=='enable');}
+ for(const a of P.actions){const b=$('#action-'+a.id);b.disabled=!can(a.id);b.hidden=a.id==='reset_task'&&!telemetry.task||continuous()&&['ready','zero','gravity','disable'].includes(a.id);b.classList.toggle('active',isFresh&&activeModes[a.id]===c.mode&&a.id!=='enable');}
  if(continuous()){$('#action-vr').querySelector('strong').textContent='恢复跟随';$('#action-vr').querySelector('small').textContent='先松开握把，再握住接管';}
  let message='选择控制模式。握把控制对应臂，松开保持；头显内可直接点击下方控制面板。';
  if(!isFresh)message=(connectionIssue||'等待服务端状态，控制按钮暂不可用。')+' 断连时后端停止跟随并保持；重连不会自动恢复遥操作。';
@@ -181,10 +157,10 @@ function renderStatus(){
  else if(telemetry.startup?.active)message=`${P.modes[c.mode]} · 剩余约 ${telemetry.startup.remaining_s} 秒。可随时保持或失能。`;
  else if(c.mode==='disabled')message=hardware()?(c.disabled_confirmed?'已回读确认双臂失能；没有主动支撑，夹爪未使能。':'尚未确认双臂失能，请承托并检查本地终端。'):'双臂与夹爪输出已清零，当前没有主动支撑。恢复操作请先选择“使能并保持”。';
  else if(c.mode==='gravity')message='重力补偿 + 阻尼已开启，关节不再锁定原位置。选择“保持”可锁住当前位置。';
- else if(staged()&&c.mode==='checking')message='双臂保持，正在检查确认目标的路径 '+Math.round((telemetry.preview?.path_progress||0)*100)+'%；B 可取消。';
- else if(staged()&&c.mode==='preview'&&telemetry.preview?.execution_result?.reached===false)message=telemetry.preview.message;
- else if(staged()&&c.mode==='preview')message='目标预览：机械臂保持。按住握把移动彩色坐标系，松开双握把后按 A 执行；B 停止。';
- else if(staged()&&c.mode==='hold')message='保持中。校准完成后按左 Y 或“继续编辑目标”；A 不会直接恢复运动。';
+
+
+
+
  else if(continuous()&&!calibration?.aligned)message=calibration?.message||'首次自动校准：双手等高自然分开，松握并静止约1秒。无需按 X/Y。';
  else if(continuous()&&c.mode==='vr')message='朝向已锁定，握把按住持续跟随、松开保持。目标在夹爪中心；握把接管后，先松扳机，再扣下闭合、松开张开。A/B/X/Y 无动作，状态看仿真窗口角落。';
  else if(continuous()&&c.mode==='hold')message=telemetry.continuous?.notice||'双臂保持；恢复追踪后松握再接管。';
@@ -199,7 +175,7 @@ function connect(){
  if(pageLeaving||ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;
  if(reconnectTimer!==null){clearTimeout(reconnectTimer);reconnectTimer=null;}
  const socket=new WebSocket(`wss://${location.host}/${observing?'observe':desktopConsole?'console':'ws'}${pair?'?pair='+encodeURIComponent(pair):''}`);ws=socket;
- socket.onopen=()=>{if(ws!==socket)return;hardwareCalibration.reset();calibrationRequest=null;connected=true;receivedAt=0;pending=null;sessionId=uuid();delete previewButtons.left;delete previewButtons.right;transmit({action:'status'});renderStatus();};
+ socket.onopen=()=>{if(ws!==socket)return;hardwareCalibration.reset();calibrationRequest=null;connected=true;receivedAt=0;pending=null;sessionId=uuid();transmit({action:'status'});renderStatus();};
  socket.onmessage=e=>{if(ws!==socket)return;const first=receivedAt===0,wasHardware=hardware(),wasInteraction=telemetry.input?.interaction_mode;telemetry=JSON.parse(e.data);if(first)lastVrAction=telemetry.control?.last_action?.id||null;connectionBackend=telemetry.control?.backend||connectionBackend;receivedAt=performance.now();connectionIssue='';reconnectDelay=800;$('#pair-form').hidden=true;renderStatus();if(wasHardware!==hardware()||wasInteraction!==telemetry.input?.interaction_mode)updateView();};
  socket.onclose=e=>{if(ws!==socket)return;connected=false;pending=null;$('#pair-form').hidden=!needsPairing()||e.code===1008;connectionIssue=e.code===1008?'另一个浏览器占用了控制连接，请关闭那个页面。':needsPairing()?'真机连接中断：请检查配对码、网络及本地服务。':'连接中断，正在重连。请检查 USB 连接及仿真窗口是否仍打开；仿真无需密码。';renderStatus();
   if(!pageLeaving&&reconnectTimer===null){reconnectTimer=setTimeout(()=>{reconnectTimer=null;connect();},reconnectDelay);reconnectDelay=Math.min(5000,reconnectDelay*2);}
@@ -211,9 +187,7 @@ function reconnect(){
 }
 $('#reconnect').onclick=reconnect;
 $('#input-start').onclick=()=>startQuestInput();
-$('#calibrate-start').onclick=()=>sendAction(staged()?'calibrate_neutral':'calibrate_start');
-$('#calibrate-head').onclick=()=>sendAction('calibrate_head');
-for(const action of ['preview_mode','preview_reset','preview_execute','yaw_left','yaw_right'])$('#'+action).onclick=()=>sendAction(action);
+$('#calibrate-start').onclick=()=>sendAction('calibrate_start');
 $('#calibrate-finish').onclick=()=>sendAction('calibrate_finish');
 $('#pair-form').onsubmit=async e=>{
  e.preventDefault();const code=$('#pair-code').value.trim();
@@ -291,7 +265,7 @@ function onFrame(t,frame){
  if(!session)return;session.requestAnimationFrame(onFrame);
  const viewer=frame.getViewerPose(space),controllers={};cursors.length=0;for(const ray of rays)ray.hidden=true;
  if(viewer&&!program&&!inputOnly){const m=viewer.transform.matrix;screenAnchor={x:m[12],y:m[13]-.12,z:m[14],yaw:Math.atan2(m[8],m[10])};setupScreen();}
- let resetPressed=false,rayIndex=0;const stagedActions=[];
+ let resetPressed=false,rayIndex=0;
  if(viewer&&session.visibilityState==='visible')for(const src of session.inputSources){
   if(!['left','right'].includes(src.handedness)||!src.gripSpace||!src.gamepad)continue;
   const hand=src.handedness,trigger=src.gamepad.buttons[0]?.value||0,grip=!!src.gamepad.buttons[1]?.pressed;
@@ -304,18 +278,14 @@ function onFrame(t,frame){
   if(P.captureInput(captured.has(hand),hit,trigger,grip,trigger>.6&&!lastTrigger[hand]))captured.add(hand);else captured.delete(hand);
   const block=captured.has(hand);lastTrigger[hand]=trigger>.6;
   const p=frame.getPose(src.gripSpace,space);if(p&&!p.emulatedPosition)controllers[hand]={...poseOf(p),grip:!block&&grip,trigger:block?0:trigger,...(hardware()?{physicalGrip:grip,physicalTrigger:trigger,trigger_valid:!block}:{})};
-  if(staged()){const action=previewButtonAction(hand,src.gamepad.buttons,!!p&&!p.emulatedPosition&&!block);if(action)stagedActions.push(action);}
-  else if(!continuous()&&!block)resetPressed=resetPressed||!!src.gamepad.buttons[4]?.pressed;
+  if(!continuous()&&!block)resetPressed=resetPressed||!!src.gamepad.buttons[4]?.pressed;
  }
  if(resetPressed&&!lastResetButton)resetTask();lastResetButton=resetPressed;
- if(!controllers.left)delete previewButtons.left;if(!controllers.right)delete previewButtons.right;
  if(hardware()){
   lastPoseFrameAt=performance.now();rawHands={left:!!controllers.left,right:!!controllers.right};rawHeadValid=!!viewer&&!viewer.emulatedPosition;
   if(rawHands.left||rawHands.right)poseFrames++;
  }
- if(t-lastSent>16||stagedActions.length){send(controllers,viewer&&!viewer.emulatedPosition?poseOf(viewer):null);lastSent=t;}
- // Always send the release/pose barrier before the one-shot action. Stop wins.
- if(stagedActions.includes('hold'))sendAction('hold');else for(const action of stagedActions)sendAction(action);
+ if(t-lastSent>16){send(controllers,viewer&&!viewer.emulatedPosition?poseOf(viewer):null);lastSent=t;}
  gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);if(xrMode==='passthrough')gl.clearColor(0,0,0,0);else gl.clearColor(.035,.06,.08,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  if(program){
   for(const feed of feeds)if(feed.ready){gl.bindTexture(gl.TEXTURE_2D,feed.texture);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,feed.image);feed.ready=false;}
@@ -345,7 +315,7 @@ function updateView(){
   viewMode.value='passthrough';viewMode.hidden=true;$('#enter-three').hidden=true;
   $('#camera-feeds').hidden=true;
   enter.textContent=session?'停止手柄采集':'开始手柄采集（无悬浮面板）';
-  $('#view-help').textContent=hardware()?'Quest 只采集手柄；电脑网页负责准备姿态、VR遥操作及校准。按住内侧握把键跟随，松开保持；有效追踪停止时后端保持。':continuous()?'连续跟随：双手松握静止自动校准一次，然后握把按住跟随、松开保持。A/B/X/Y 无动作，状态看电脑仿真角落。':'只采集两只手柄，不显示悬浮面板或相机视频。电脑看仿真窗口和控制台；新目标预览模式：X采样、Y确认，握把拖动目标、A执行、B停止。摘下后若系统暂停，后端会保持。';
+  $('#view-help').textContent=hardware()?'Quest 只采集手柄；电脑网页负责准备姿态、VR遥操作及校准。按住内侧握把键跟随，松开保持；有效追踪停止时后端保持。':continuous()?'连续跟随：双手松握静止自动校准一次，然后握把按住跟随、松开保持。A/B/X/Y 无动作，状态看电脑仿真角落。':'只采集两只手柄，不显示悬浮面板或相机视频。电脑看仿真窗口和控制台。摘下后若系统暂停，后端会保持。';
  }
  if(desktopConsole){
   viewMode.hidden=true;enter.hidden=true;$('#enter-three').hidden=true;
@@ -364,7 +334,7 @@ enter.onclick=async()=>{
   session=await navigator.xr.requestSession(xrMode==='passthrough'?'immersive-ar':'immersive-vr',{requiredFeatures:['local-floor']});
   session.addEventListener('end',()=>{holdIfEnabled();disposeScreens();session=null;xrMode=null;screenAnchor=null;captured.clear();updateView();});
   if(xrMode==='passthrough'&&!['alpha-blend','additive'].includes(session.environmentBlendMode))throw Error('运行时未提供透明背景。请使用 Quest 系统透视中的浮动浏览器。');
-  sessionId=uuid();delete previewButtons.left;delete previewButtons.right;lastSent=0;panelLast=0;captured.clear();for(const hand of ['left','right'])lastTrigger[hand]=false;
+  sessionId=uuid();lastSent=0;panelLast=0;captured.clear();for(const hand of ['left','right'])lastTrigger[hand]=false;
   gl=$('#xr').getContext('webgl',{xrCompatible:true,alpha:true});if(!gl)throw Error('WebGL 不可用');
   await gl.makeXRCompatible();layer=new XRWebGLLayer(session,gl,{alpha:true});session.updateRenderState({baseLayer:layer});space=await session.requestReferenceSpace('local-floor');screenAnchor=null;
   space.addEventListener('reset',()=>{referenceEpoch++;holdIfEnabled();});

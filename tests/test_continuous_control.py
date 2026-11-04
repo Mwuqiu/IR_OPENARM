@@ -15,7 +15,7 @@ from ir_openarm.vr_core import rotation_vector, rotation_step
 from vr_hud import hud_lines, VRHud
 from offline_teleop import replay, load_records
 from teleop_recording import InputRecorder
-from tests.test_preview_control import Driver, frame
+from tests.vr_driver import Driver, frame
 
 CONFIG = Path(__file__).resolve().parents[1]/'sim/vr_continuous_config.json'
 

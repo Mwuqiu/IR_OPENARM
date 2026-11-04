@@ -33,7 +33,7 @@ class ConsoleTests(unittest.TestCase):
                         await pc.recv()
                         self.assertIs(bridge.owner, owner)
                         self.assertEqual([p['session'] for p,t in bridge.drain()], ['quest','pc'])
-                        for action in ('calibrate_neutral','calibrate_head','preview_mode','preview_reset','preview_execute','yaw_left','yaw_right'):
+                        for action in ('calibrate_start','calibrate_finish','recalibrate','reset_task'):
                             await pc.send(json.dumps({'session':'pc', 'action':action}))
                             await pc.recv()
                             self.assertEqual(bridge.drain()[0][0]['action'],action)

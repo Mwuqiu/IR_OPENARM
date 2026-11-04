@@ -9,7 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tests.test_continuous_control import align, target_packet, CONFIG
-from tests.test_preview_control import frame
+from tests.vr_driver import frame
 from continuous_control import ContinuousDualArmVR
 
 

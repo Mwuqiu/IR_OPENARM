@@ -11,7 +11,7 @@ const actions=[
  {id:'disable',title:'双臂失能',hint:'输出清零，手臂将失去支撑',icon:'OFF'},
  {id:'reset_task',title:'重置方块',hint:'恢复物体，不改变机械臂姿态',icon:'TASK'}
 ];
-const modes={checking:'检查双臂路径 · 保持',preview:'目标预览 · 双臂保持',executing:'执行已确认目标',hold:'位置保持',gravity:'重力补偿',vr:'VR 遥操作',moving_ready:'前往准备姿态',moving_zero:'平滑回零',disabled:'已失能'};
+const modes={hold:'位置保持',gravity:'重力补偿',vr:'VR 遥操作',moving_ready:'前往准备姿态',moving_zero:'平滑回零',disabled:'已失能'};
 const spec={width:1.6,height:.62,x:0,y:-.30,z:-1.35};
 // Pointing alone must not release the clutch. Capture an actual UI click,
 // then require releasing both controls away from the panel before rearming.

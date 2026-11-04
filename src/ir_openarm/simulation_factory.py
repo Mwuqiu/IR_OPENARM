@@ -10,7 +10,4 @@ def create_sim(config_path, **kwargs):
     if config.get('interaction_mode') == 'continuous':
         from continuous_control import ContinuousDualArmVR
         return ContinuousDualArmVR(config_path, **kwargs)
-    if config.get('interaction_mode') == 'preview_execute':
-        from preview_control import PreviewDualArmVR
-        return PreviewDualArmVR(config_path, **kwargs)
     return DualArmVR(config_path, **kwargs)
