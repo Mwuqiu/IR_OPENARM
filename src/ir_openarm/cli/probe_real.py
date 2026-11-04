@@ -9,10 +9,11 @@ from pathlib import Path
 import sys
 import threading
 import time
+import mujoco
 import numpy as np
 
 from ..paths import config_dir, logs_dir, repo_root as _repo_root, sim_dir as _sim_dir
-from ir_openarm.tracking_probe import SIDES, Clearance, measurements, packet, sample, stop_reason
+from ir_openarm.tracking_probe import SIDES, Clearance, measurements, packet, sample, set_q, stop_reason
 from ir_openarm.probe_validation import load_case, check_evidence, check_start
 from ir_openarm.probe_approach import plan_approach, plan_recovery, run_approach, run_recovery
 
@@ -61,6 +62,14 @@ def main():
         clear=Clearance(sim)
         try:
             recovery=plan_recovery(sim,clear) if args.approach_start else None
+            if recovery:
+                # Pre-validate the approach from the predicted recovery
+                # target: an infeasible path still aborts before enable.
+                saved=sim.data.qpos.copy()
+                set_q(sim,np.asarray(recovery['nodes_rad'][1]))
+                try:plan_approach(sim,case,clear)
+                finally:
+                    sim.data.qpos[:]=saved;mujoco.mj_forward(sim.model,sim.data)
             approach=plan_approach(sim,case,clear) if args.approach_start and recovery is None else None
             if not args.approach_start:check_start(sim,case)
         except ValueError as exc:
@@ -113,6 +122,10 @@ def main():
                 run_recovery(backend,recovery,shutdown,mirror)
                 approach=plan_approach(sim,case,clear)
                 event(dict(kind='approach_after_recovery',plan=approach))
+                # Planning above ran with the arm holding; like enable()'s own
+                # serial transactions, restart the cycle-deadline clock before
+                # streaming resumes instead of tripping on the planned pause.
+                backend.last_tick=None
             if args.approach_start:
                 reached=run_approach(backend,case,approach,clear,shutdown,record_approach,mirror)
                 result['approach_reached']=reached
