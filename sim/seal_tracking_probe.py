@@ -16,11 +16,14 @@ def main():
         raise ValueError('36-case simulation report is not complete')
     for name,value in plan['files'].items():
         if digest(ROOT/name)!=value:raise ValueError(f'simulation source changed: {name}')
-    files=['probe_real.py','sim/probe_validation.py','sim/probe_approach.py','sim/tracking_probe.py','sim/clearance_parts.py','sim/vr_core.py',
-           'ir_openarm/vr_hardware.py','ir_openarm/bus.py','ir_openarm/identification.py','gravity_drag.py',
-           'ir_openarm/commissioning/evidence.py','ir_openarm/mirror_process.py','sim/hardware_mirror.py',
-           'config/vr_hardware.json','config/dual_arm_ports.json','config/joint_calibration.json',
-           'config/joint_calibration_right.json']
+    files=['src/ir_openarm/cli/probe_real.py','src/ir_openarm/probe_validation.py','src/ir_openarm/probe_approach.py',
+           'src/ir_openarm/tracking_probe.py','src/ir_openarm/vr_core.py',
+           'src/ir_openarm/vr_hardware.py','src/ir_openarm/bus.py','src/ir_openarm/identification.py',
+           'src/ir_openarm/drag_session.py',
+           'src/ir_openarm/commissioning/evidence.py','src/ir_openarm/mirror_process.py','sim/hardware_mirror.py',
+           'config/vr_hardware.json','config/dual_arm_ports.json',
+           'config/gravity_drag_left.json','config/gravity_drag_right.json',
+           'config/joint_ranges.json','config/joint_ranges_right.json']
     data={'hardware_authorized':False,'plan_sha256':digest(args.directory/'plan.json'),
           'report_sha256':digest(args.directory/'report.json'),
           'runtime_files':{f:digest(ROOT/f) for f in files}}

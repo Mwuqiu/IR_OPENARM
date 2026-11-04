@@ -363,9 +363,9 @@ def main():
     sim=make_sim()
     plan=dict(schema=1, hardware_authorized=False, profile=profile(), stages=STAGES,
               initial_q_rad={s:a['home'].tolist() for s,a in sim.arms.items()},
-              files={str(p.relative_to(ROOT)):digest(p) for p in [Path(__file__),ROOT/'sim/clearance_parts.py',ROOT/'sim/vr_core.py',
+              files={str(p.relative_to(ROOT)):digest(p) for p in [Path(__file__),ROOT/'src/ir_openarm/vr_core.py',
                 ROOT/'sim/openarm_v2_teleop.xml',ROOT/'sim/vr_config.json',
-                ROOT/'joint_ranges.json',ROOT/'joint_ranges_right.json',
+                ROOT/'config/joint_ranges.json',ROOT/'config/joint_ranges_right.json',
                 ROOT/'config/gravity_drag_left.json',ROOT/'config/gravity_drag_right.json']}, cases=[])
     report=dict(simulation_only=True, hardware_accuracy_verified=False, cases={})
     # Offline exploration may evaluate higher tiers even after a lower-tier fail.

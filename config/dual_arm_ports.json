@@ -1,7 +1,7 @@
 {
   "_note": "2026-10-24 用户按左臂USB、右臂Type-C依次接入。两个适配器序列号相同，必须同时匹配USB位置；插拔或换USB口后重新核对。",
   "arms": {
-    "left": {"vid": 11912, "pid": 17923, "serial_number": "00000000050C", "location": "0-1.2", "observed_port": "/dev/cu.usbmodem00000000050C1"},
+    "left": {"vid": 11912, "pid": 17923, "serial_number": "00000000050C", "location": "0-1.3", "observed_port": "/dev/cu.usbmodem00000000050C1"},
     "right": {"vid": 11912, "pid": 17923, "serial_number": "00000000050C", "location": "1-1", "observed_port": "/dev/cu.usbmodem3"}
   }
 }
