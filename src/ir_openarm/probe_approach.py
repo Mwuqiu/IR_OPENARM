@@ -3,8 +3,63 @@ import math
 import time
 import mujoco
 import numpy as np
+from .identification import IDS
 from .tracking_probe import SIDES, sample, set_q, measurements, stop_reason
 from .probe_validation import check_start
+
+RECOVERY_MAX_RAD = .35          # 超出此脱离不是“失能重力下垂”的签名，须人工检查
+RECOVERY_INSET_RAD = .02        # 回区目标停在限位内侧这么远
+RECOVERY_SPEED_RAD_S = .08      # 区间外行程的慢速上限
+RECOVERY_ACCEL_RAD_S2 = .3
+
+
+def _inset(lo, hi):
+    return np.minimum(RECOVERY_INSET_RAD, (hi-lo)/4)
+
+
+def plan_recovery(sim, clearance):
+    """Bounded return into the working interval, or None when already inside.
+
+    Only monotone inward travel of out-of-range joints is ever planned, at
+    RECOVERY_SPEED_RAD_S. Excursions beyond RECOVERY_MAX_RAD, a moving arm,
+    or a colliding current pose stay manual: those are not the routine
+    "disabled arm sagged out of its soft limits" signature this automates.
+    """
+    before=np.array([sim.data.qpos[sim.arms[s]['q']] for s in SIDES])
+    if before.shape!=(2,7) or not np.isfinite(before).all():
+        raise ValueError('recovery: invalid joint positions')
+    target=before.copy();moves=[]
+    for n,s in enumerate(SIDES):
+        lo,hi=sim.arms[s]['limits'].T
+        if np.max(np.abs(sim.data.qvel[sim.arms[s]['dof']]))>.03:
+            raise ValueError(f'{s}: hold still before planning recovery')
+        excursion=np.maximum(lo-before[n],before[n]-hi)
+        if np.any(excursion>RECOVERY_MAX_RAD):
+            j=int(np.argmax(excursion))
+            raise ValueError(f'{s} J{j+1}: {math.degrees(excursion[j]):.1f}° outside the working interval '
+                             f'(> {math.degrees(RECOVERY_MAX_RAD):.0f}°); move it back by hand first')
+        clamped=np.clip(before[n],lo+_inset(lo,hi),hi-_inset(lo,hi))
+        for j in range(7):
+            if clamped[j]!=before[n][j]:
+                moves.append(dict(side=s,joint=j+1,from_rad=float(before[n][j]),to_rad=float(clamped[j])))
+        target[n]=clamped
+    if not moves:
+        return None
+    delta=float(np.max(np.abs(target-before)))
+    duration=max(4.,1.875*delta/RECOVERY_SPEED_RAD_S,
+                 math.sqrt(5.774*delta/RECOVERY_ACCEL_RAD_S2),(60*delta/2.)**(1/3))
+    plan=dict(nodes_rad=[before.tolist(),target.tolist()],times_s=[0.,duration],settle_s=4.,moves=moves)
+    scratch=mujoco.MjData(sim.model);scratch.qpos[:]=sim.data.qpos
+    gap=.25
+    for t in np.linspace(0,duration,math.ceil(duration*120)+1):
+        set_q(sim,sample(plan,t)[0],scratch)
+        gap=min(gap,clearance.minimum(scratch))
+        if gap<.02:
+            location='current pose' if t==0 else f'recovery path at {t:.2f}s'
+            raise ValueError(f'recovery: {location}: model clearance {gap*1000:.2f}mm below 20mm; '
+                             'move the arm into free space by hand first')
+    plan['min_clearance_m']=gap
+    return plan
 
 
 def plan_approach(sim, case, clearance):
@@ -95,3 +150,52 @@ def run_approach(backend, case, plan, clearance, shutdown, record, mirror=None, 
                 return blocked('轨迹起点尚未到位或未停稳。')
         shutdown.wait(max(0,period-(time.monotonic()-now)))
     raise RuntimeError('operator stopped approach')
+
+
+def run_recovery(backend, plan, shutdown, mirror=None):
+    """Execute the bounded return via the same transition envelope used by
+    ready/zero: commands may never travel further out than the start pose.
+
+    Targets are recomputed from live feedback after enable: the pre-enable
+    plan is for the operator prompt, not for controlling the motion.
+    """
+    start=time.monotonic()
+    before={s:np.array([backend.frames[s][i]['q_rad'] for i in IDS]) for s in SIDES}
+    after={};moves=[]
+    for s in SIDES:
+        lo,hi=backend.sim.arms[s]['limits'].T
+        excursion=np.maximum(lo-before[s],before[s]-hi)
+        if np.any(excursion>RECOVERY_MAX_RAD):
+            raise RuntimeError(f'{s}: out-of-range excursion grew past '
+                               f'{math.degrees(RECOVERY_MAX_RAD):.0f}° during enable')
+        clamped=np.clip(before[s],lo+_inset(lo,hi),hi-_inset(lo,hi))
+        after[s]=clamped
+        for j in range(7):
+            if clamped[j]!=before[s][j]:moves.append((s,j+1))
+    if not moves:
+        backend.event('recovery_skipped',reason='already inside working interval')
+        return
+    delta=float(max(np.max(np.abs(after[s]-before[s])) for s in SIDES))
+    duration=max(4.,1.875*delta/RECOVERY_SPEED_RAD_S,
+                 math.sqrt(5.774*delta/RECOVERY_ACCEL_RAD_S2),(60*delta/2.)**(1/3))
+    now=time.monotonic()
+    backend.reset_targets()
+    backend.transition={'before':before,'after':after,'start':now,'duration':duration,'name':'recover'}
+    backend.sim.mode='moving_recover'
+    backend.position_ramp=now
+    backend.event('recovery_start',moves=moves,duration_s=duration)
+    period=1/backend.config['requested_hz']
+    while backend.transition is not None:
+        now=time.monotonic()
+        backend.cycle([],now,shutdown.is_set)
+        if mirror:mirror.check()
+        if shutdown.is_set() or backend.fault or not backend.enabled:
+            raise RuntimeError(backend.fault or 'operator stopped recovery')
+        shutdown.wait(max(0,period-(time.monotonic()-now)))
+    if backend.motion_inhibit:
+        raise RuntimeError('recovery did not settle: '+backend.motion_inhibit['message'])
+    # Recapture so the follow-up approach plan and command start from the
+    # same measured pose; the 1° transition settle tolerance is too coarse
+    # for run_approach's 1 mrad handoff check.
+    backend.reset_targets()
+    backend.event('recovery_complete',duration_s=time.monotonic()-start)

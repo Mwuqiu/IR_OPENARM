@@ -4,6 +4,7 @@ import argparse
 from contextlib import ExitStack
 from datetime import datetime
 import json
+import math
 from pathlib import Path
 import sys
 import threading
@@ -13,7 +14,7 @@ import numpy as np
 from ..paths import config_dir, logs_dir, repo_root as _repo_root, sim_dir as _sim_dir
 from ir_openarm.tracking_probe import SIDES, Clearance, measurements, packet, sample, stop_reason
 from ir_openarm.probe_validation import load_case, check_evidence, check_start
-from ir_openarm.probe_approach import plan_approach, run_approach
+from ir_openarm.probe_approach import plan_approach, plan_recovery, run_approach, run_recovery
 
 
 def main():
@@ -39,7 +40,7 @@ def main():
     from ir_openarm.bus import OpenArmBus
     from ir_openarm.identification import settings
     from ir_openarm.vr_hardware import DualHardwareVR
-    from ir_openarm.tracking_probe import profile
+    from ir_openarm.tracking_probe import probe_baseline
     ports=resolve_dual_ports(json.loads((config_dir()/'dual_arm_ports.json').read_text()),list(list_ports.comports()))
     out=logs_dir()/'tracking_probe_real'/datetime.now().strftime('%Y%m%d_%H%M%S_%f')
     out.mkdir(parents=True,exist_ok=False)
@@ -54,12 +55,13 @@ def main():
             log.write(json.dumps(row,ensure_ascii=False,allow_nan=False)+'\n');log.flush()
         sessions={s:GravityDragSession(stack.enter_context(OpenArmBus(ports[s]['device'],timeout=.08,retries=2)),
                     settings(config_dir()/f'gravity_drag_{s}.json')) for s in SIDES}
-        backend=DualHardwareVR(sessions,sim,profile(),event)
+        backend=DualHardwareVR(sessions,sim,probe_baseline(),event)
         backend.preflight()
         from ir_openarm.mirror_process import start_mirror
         clear=Clearance(sim)
         try:
-            approach=plan_approach(sim,case,clear) if args.approach_start else None
+            recovery=plan_recovery(sim,clear) if args.approach_start else None
+            approach=plan_approach(sim,case,clear) if args.approach_start and recovery is None else None
             if not args.approach_start:check_start(sim,case)
         except ValueError as exc:
             result.update(error=str(exc),enable_attempted=False,disabled_confirmed=backend.disable_confirmed)
@@ -71,6 +73,11 @@ def main():
         approach_trace=stack.enter_context((out/'approach.jsonl').open('x'))
         def record_approach(row):
             approach_trace.write(json.dumps(row,allow_nan=False)+'\n');approach_trace.flush()
+        if recovery:
+            moves='；'.join(f"{m['side']} J{m['joint']} {math.degrees(m['from_rad']):+.1f}°→{math.degrees(m['to_rad']):+.1f}°"
+                            for m in recovery['moves'])
+            event(dict(kind='recovery_preflight',plan=recovery))
+            print(f'关节在软限位外：先用约{recovery["times_s"][-1]:.1f}秒慢速回到工作区间（{moves}），再规划靠近路径。',flush=True)
         if approach:
             event(dict(kind='approach_preflight',plan=approach))
             print(f'先用约{approach["times_s"][-1]:.1f}秒靠近计划起点（双臂），到位停稳后再开始测试。',flush=True)
@@ -89,9 +96,11 @@ def main():
                 print(f'{n}…仍未使能',flush=True)
                 if shutdown.wait(1):return 1
             backend.read(0)
-            if args.approach_start:
+            if args.approach_start and recovery is None:
                 approach=plan_approach(sim,case,clear)
                 event(dict(kind='approach_pre_enable',plan=approach))
+            elif args.approach_start:
+                event(dict(kind='approach_deferred',reason='recovery pending'))
             else:check_start(sim,case)
             backend.authorize();attempted=True
             if not backend.enable(time.monotonic(),interrupt=shutdown.is_set):return 1
@@ -100,6 +109,10 @@ def main():
                 now=time.monotonic();backend.cycle([],now,shutdown.is_set)
                 if shutdown.is_set() or backend.fault:raise RuntimeError(backend.fault or 'local stop')
                 shutdown.wait(max(0,period-(time.monotonic()-now)))
+            if recovery is not None:
+                run_recovery(backend,recovery,shutdown,mirror)
+                approach=plan_approach(sim,case,clear)
+                event(dict(kind='approach_after_recovery',plan=approach))
             if args.approach_start:
                 reached=run_approach(backend,case,approach,clear,shutdown,record_approach,mirror)
                 result['approach_reached']=reached

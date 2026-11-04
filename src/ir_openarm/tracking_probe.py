@@ -35,8 +35,24 @@ def profile():
     return c
 
 
-def make_sim():
+def probe_baseline():
+    """Probe servo baseline: the 2026-10-28 empty-arm validated kp/kd/rate
+    from the tuned tracking profile on top of the conservative profile().
+
+    Kept separate from profile(): the friction-tune experiment envelope and
+    several behavior tests anchor to the conservative base. The probe plan
+    binds this baseline so simulated and physical runs share servo gains.
+    """
     c = profile()
+    tuned = json.loads((config_dir()/'vr_tracking_tuned.json').read_text())
+    if tuned.get('schema') != 1 or tuned.get('name') != 'empty_arm_tracking_20261028':
+        raise ValueError('unsupported tracking profile for probe baseline')
+    c.update({k: tuned['hardware_overrides'][k] for k in ('kp', 'kd', 'requested_hz')})
+    return c
+
+
+def make_sim(config_profile=None):
+    c = config_profile or profile()
     sim = DualArmVR(sim_dir()/'vr_config.json', config_overrides={
         'reference_mode': 'fixed', 'reference_basis': [[0, 0, -1], [-1, 0, 0], [0, 1, 0]],
         'kp': c['kp'], 'kd': c['kd'], 'control_hz': c['requested_hz'],
@@ -289,8 +305,8 @@ def stop_reason(row):
     return None
 
 
-def run_case(case, layer, out):
-    sim = make_sim()
+def run_case(case, layer, out, config_profile=None):
+    sim = make_sim(config_profile)
     clear = Clearance(sim)
     q0 = np.array(case['nodes_rad'][0])
     set_q(sim,q0)
@@ -345,12 +361,12 @@ def run_case(case, layer, out):
 
 
 def evaluate_case(case, out):
-    sim=make_sim()
+    sim=make_sim(probe_baseline())
     case['preflight']=preflight(sim,case,Clearance(sim))
     result=dict(preflight=case['preflight'])
     if case['preflight']['accepted']:
         for layer in ('joint','cartesian'):
-            result[layer]=run_case(case,layer,out/f"{case['id']}_{layer}.jsonl")
+            result[layer]=run_case(case,layer,out/f"{case['id']}_{layer}.jsonl",probe_baseline())
     return case,result
 
 
@@ -360,8 +376,8 @@ def main():
     parser.add_argument('--workers',type=int,default=1,choices=range(1,5),help='independent simulation processes')
     args=parser.parse_args()
     args.out.mkdir(parents=True,exist_ok=False)
-    sim=make_sim()
-    plan=dict(schema=1, hardware_authorized=False, profile=profile(), stages=STAGES,
+    sim=make_sim(probe_baseline())
+    plan=dict(schema=1, hardware_authorized=False, profile=probe_baseline(), stages=STAGES,
               initial_q_rad={s:a['home'].tolist() for s,a in sim.arms.items()},
               files={str(p.relative_to(ROOT)):digest(p) for p in [Path(__file__),ROOT/'src/ir_openarm/vr_core.py',
                 ROOT/'sim/openarm_v2_teleop.xml',ROOT/'sim/vr_config.json',

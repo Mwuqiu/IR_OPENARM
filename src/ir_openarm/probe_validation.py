@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import numpy as np
 from .tracking_probe import (ROOT, STAGES, SIDES, Clearance, build_case, digest,
-                            make_sim, preflight, profile)
+                            make_sim, preflight, probe_baseline)
 
 
 def load_case(plan_path, case_id, layer):
@@ -15,7 +15,7 @@ def load_case(plan_path, case_id, layer):
         if digest(ROOT/name) != expected:
             raise ValueError(f'probe runtime changed: {name}; rerun regression and seal')
     plan = json.loads(plan_path.read_text())
-    if plan.get('schema') != 1 or plan.get('profile') != profile():
+    if plan.get('schema') != 1 or plan.get('profile') != probe_baseline():
         raise ValueError('plan schema/profile does not match current code')
     for name, expected in plan['files'].items():
         if digest(ROOT/name) != expected:
@@ -24,7 +24,7 @@ def load_case(plan_path, case_id, layer):
     if len(matches) != 1:
         raise ValueError('case missing or duplicated')
     case = matches[0]
-    sim = make_sim()
+    sim = make_sim(probe_baseline())
     rebuilt = build_case(sim, case['stage'], case['side'], case['pattern'])
     for key in rebuilt:
         if rebuilt[key] != case[key]:

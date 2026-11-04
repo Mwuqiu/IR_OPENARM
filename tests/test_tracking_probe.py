@@ -13,7 +13,7 @@ from ir_openarm.tracking_probe import (STAGES,SIDES,Clearance,build_case,make_si
                             packet,sample,set_q,stop_reason)
 from ir_openarm.commissioning.evidence import context
 from ir_openarm.probe_validation import check_evidence,check_start,requirements,load_case
-from ir_openarm.tracking_probe import digest,profile
+from ir_openarm.tracking_probe import digest,profile,probe_baseline
 from tests import test_vr_hardware as hw
 
 
@@ -23,7 +23,7 @@ class ProbeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             plan=root/'plan.json';report=root/'report.json'
-            plan.write_text(json.dumps(dict(schema=1,profile=profile(),files={},cases=[case])))
+            plan.write_text(json.dumps(dict(schema=1,profile=probe_baseline(),files={},cases=[case])))
             report.write_text(json.dumps({'cases':{case['id']:{'joint':{'completed':True,'torque_saturated':False}}}}))
             (root/'deployment_manifest.json').write_text(json.dumps(dict(plan_sha256=digest(plan),report_sha256=digest(report),runtime_files={})))
             with patch('ir_openarm.probe_validation.preflight',return_value={'accepted':True}):
