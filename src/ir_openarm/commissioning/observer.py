@@ -8,7 +8,7 @@ from urllib.parse import quote
 import numpy as np
 from ..paths import sim_dir
 
-CASES=('vr_clutch_left','vr_clutch_right','vr_release','vr_tracking_loss','vr_disconnect','vr_reconnect','vr_disable','neck_tracking')
+CASES=('vr_clutch_left','vr_clutch_right','vr_release','vr_tracking_loss','vr_disconnect','vr_reconnect','vr_disable')
 
 
 def _runtime_dir():
@@ -48,7 +48,7 @@ def analyze(rows,case,observed=False,event_after=5):
     if any(r['status'].get('configuration_context')!=current for r in rows):reasons.append('configuration mismatch')
     if not before or len(ending)<10:reasons.append('missing before/after observation window')
     def connected(r):
-        return r['native'].get('connected',False) if 'native' in r else r.get('input_owner_connected',False)
+        return r.get('input_owner_connected',False)
     def engaged(r,side):return r.get(side,{}).get('engaged') is True
     def both_released(r):return not any(engaged(r,s) for s in ('left','right'))
     if any(r['status']['control'].get('fault') for r in rows):reasons.append('backend fault occurred')
@@ -78,13 +78,6 @@ def analyze(rows,case,observed=False,event_after=5):
     elif case=='vr_disable':
         if not any(s['control']['enabled'] for s in before):reasons.append('no enabled baseline')
         if not ending or not all(not s['control']['enabled'] and s['control'].get('disabled_confirmed') is True for s in ending):reasons.append('dual disable not confirmed')
-    elif case=='neck_tracking':
-        if rows[-1]['time_s']-rows[0]['time_s']<55:reasons.append('neck test needs at least 55s of telemetry')
-        fraction=sum(r['status'].get('native',{}).get('connected') is True and
-                     all(r['status'].get('native',{}).get('tracking_valid',{}).get(k) is True for k in ('left','right'))
-                     for r in rows)/len(rows)
-        if fraction<.95:reasons.append('native tracking availability below 95%')
-        if not all(any(engaged(s,k) for s in after) for k in ('left','right')):reasons.append('both hands were not exercised')
     if not observed:reasons.append('physical action not witnessed/confirmed by operator')
     return dict(backend='hardware',acceptance_step=case,passed=not reasons,reasons=reasons,
                 operator_observed=observed,samples=len(rows),cue_s=event_after,

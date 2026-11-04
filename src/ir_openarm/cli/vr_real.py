@@ -38,11 +38,6 @@ def main():
     p.add_argument('--reuse-pairing',action='store_true',help='沿用本机上次配对链接；仍需本地回车授权')
     p.add_argument('--quest-serial',help='USB Quest 的 adb 序号；默认使用唯一连接设备')
     p.add_argument('--grippers',type=Path,help='启用已分别示教的双夹爪，传入teach_vr_grippers.py生成的文件')
-    p.add_argument('--input-source',choices=('webxr','native'),default='webxr')
-    p.add_argument('--native-key',type=Path,help='本机生成的32字节原生输入密钥文件')
-    p.add_argument('--native-host',default='127.0.0.1')
-    p.add_argument('--native-port',type=int,default=5006)
-    p.add_argument('--native-client-host',help='写入Quest连接文件的主机局域网地址')
     p.add_argument('--cameras',type=Path,help='三个真实相机的显式采集配置；断流时VR保持')
     p.add_argument('--no-mirror',action='store_true',help='不打开真机反馈/已下发目标的只读仿真窗口')
     args=p.parse_args()
@@ -57,7 +52,6 @@ def main():
     if tracking_path:c,tracking=load_tracking_profile(c,tracking_path)
     if args.responsive_tracking:
         print('快速响应候选：仅离线仿真验证，尚未经真机验证；须现场空载试验。',flush=True)
-    if args.input_source=='native' and args.native_key is None:raise ValueError('native hardware input requires --native-key')
     configs={side:settings(config_dir()/f'gravity_drag_{side}.json') for side in ('left','right')}
     ports=resolve_dual_ports(json.loads((config_dir()/'dual_arm_ports.json').read_text()),list(list_ports.comports()))
     if args.grippers:
@@ -74,17 +68,17 @@ def main():
         def log(row):
             out.write(json.dumps(row,ensure_ascii=False,allow_nan=False)+'\n');out.flush()
         log({'kind':'meta','backend':'hardware','inspect_only':args.inspect,'ports':ports,
-            'config':c,'tracking_profile':tracking,'arm_config':configs,'input_source':args.input_source,'files':fingerprint([Path(__file__),
+            'config':c,'tracking_profile':tracking,'arm_config':configs,'input_source':'webxr','files':fingerprint([Path(__file__),
                 _PKG/'vr_tracking_profile.py',_PKG/'compensated_hardware.py',
                 _PKG/'bounded_compensation.py',_PKG/'velocity_feedforward.py',
                 *([tracking_path] if tracking_path else []),
                 _PKG/'vr_hardware.py',_PKG/'effort_limit.py',_PKG/'vr_gripper.py',_PKG/'gripper_control.py',
                 _PKG/'mirror_process.py',_sim_dir()/'hardware_mirror.py',
                 _PKG/'vr_core.py',_sim_dir()/'vr.js',_sim_dir()/'vr_panel.js',
-                _PKG/'vr_server.py',_sim_dir()/'quest_webxr.py',_sim_dir()/'secure_native.py',_sim_dir()/'native_input.py',
+                _PKG/'vr_server.py',_sim_dir()/'quest_webxr.py',
                 _PKG/'real_cameras.py',_PKG/'commissioning/routing.py',
                 _PKG/'commissioning/runtime.py',_PKG/'commissioning/evidence.py',
-                _sim_dir()/'vr_neck_config.json',*([args.cameras] if args.cameras else []),
+                *([args.cameras] if args.cameras else []),
                 *([args.grippers] if args.grippers else []),Path(__file__).with_name('gravity_drag.py'),args.config,
                 config_dir()/'gravity_drag_left.json',config_dir()/'gravity_drag_right.json',
                 config_dir()/'joint_ranges.json',config_dir()/'joint_ranges_right.json',
@@ -92,8 +86,7 @@ def main():
                 _sim_dir()/'openarm_v2_teleop.xml',_sim_dir()/'vr_config.json'])})
         sessions={side:GravityDragSession(stack.enter_context(OpenArmBus(ports[side]['device'],timeout=.08,retries=2,
             status_poll_interval_s=tracking['status_poll_interval_s'] if tracking else .002)),configs[side]) for side in ('left','right')}
-        kinematics=DualArmVR(_sim_dir()/('vr_neck_config.json' if args.input_source=='native' else 'vr_config.json'),task='teleop',start_at_zero=False)
-        kinematics.config['input_source']=args.input_source
+        kinematics=DualArmVR(_sim_dir()/'vr_config.json',task='teleop',start_at_zero=False)
         backend=tracking_backend(sessions,kinematics,c,log,tracking) if tracking else DualHardwareVR(sessions,kinematics,c,log)
         backend.preflight()
         from ir_openarm.mirror_process import model_metadata
@@ -121,13 +114,7 @@ def main():
             raise ValueError('本地配对码文件无效')
         bridge=BrowserBridge(args.host,args.port,hardware=True,runtime=runtime,pairing_token=token)
         stack.callback(bridge.close)
-        native=cameras=None
-        if args.input_source=='native':
-            from secure_native import SecureNativeReceiver,credential
-            key=credential(args.native_key)
-            native=SecureNativeReceiver(key,args.native_host,args.native_port);stack.callback(native.close)
-            client_path=native.export_client(runtime/'native-client.json',key,args.native_client_host or local_ip())
-            print(f'原生输入配置：{client_path}；本次启动使用新nonce，重新推送到Quest。密钥不输出到日志。',flush=True)
+        cameras=None
         if args.cameras:
             from ir_openarm.real_cameras import RealCameras
             cameras=RealCameras(json.loads(args.cameras.read_text()));stack.callback(cameras.close)
@@ -142,14 +129,12 @@ def main():
             state=backend.status();state['metrology']=metrology(backend);state['cameras']=camera_status
             state['server_monotonic_s']=time.monotonic();state['input_owner_connected']=bridge.owner is not None
             state['configuration_context']=telemetry_context
-            if native:state['native']=native.status()
             return state
         pairing_file.write_text(bridge.pairing_token)
         pairing_file.chmod(0o600)
         bridge.status(telemetry())
-        if args.input_source=='webxr':
-            from quest_webxr import QuestWebXR
-            bridge.input_starter=QuestWebXR(args.port,bridge.pairing_code,args.quest_serial).start
+        from quest_webxr import QuestWebXR
+        bridge.input_starter=QuestWebXR(args.port,bridge.pairing_code,args.quest_serial).start
         bridge.start()
         print(f'真机控制台：https://{local_ip()}:{args.port}/',flush=True)
         print(f'6位配对码：{bridge.pairing_code}（在网页填写，浏览器会记住）',flush=True)
@@ -188,7 +173,7 @@ def main():
                     backend.action('disable',stop_packet.get('request_id'),tick)
                 packets=bridge.drain()
                 if cameras:camera_status=cameras.publish(bridge)
-                packets=route(packets,native.drain() if native else None,backend.sim.mode,
+                packets=route(packets,backend.sim.mode,
                               camera_status['ready'] if cameras else None,tick)
                 if confirmed.is_set() and countdown is None and not started:
                     countdown=tick+3

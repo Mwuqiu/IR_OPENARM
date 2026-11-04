@@ -172,7 +172,7 @@ def replay(records, config, trace_path, duration=None, initial_state=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config', type=Path, default=SIM_DIR/'vr_neck_config.json')
+    parser.add_argument('--config', type=Path, default=SIM_DIR/'vr_config.json')
     parser.add_argument('--input', type=Path, help='canonical input JSONL; omit to run synthetic benchmark')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()

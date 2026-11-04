@@ -16,15 +16,11 @@ from ir_openarm.input_batch import coalesce_inputs
 from ir_openarm.simulation_factory import create_sim
 
 
-def tick(sim, bridge, now, dt, native=None, recorder=None, diagnostics=None):
+def tick(sim, bridge, now, dt, recorder=None, diagnostics=None):
     # Expire previous ownership before accepting packets received after a pause.
     if now - sim.last_receive > sim.config['input_timeout_s'] and any(a['engaged'] for a in sim.arms.values()):
         sim.connection_lost()
     packets = bridge.drain()
-    if native is not None:
-        packets = [(p, t) for p, t in packets if isinstance(p, dict) and 'action' in p]
-        packets += native.drain()
-        packets.sort(key=lambda frame: frame[1])
     if diagnostics is not None:diagnostics.capture(packets)
     if recorder is not None:
         recorder.capture(sim, packets, now)
@@ -61,11 +57,6 @@ def main():
     parser.add_argument('--port', type=int, default=8443)
     parser.add_argument('--headless-check', action='store_true')
     parser.add_argument('--no-viewer',action='store_true',help='keep simulation and HTTPS camera streams running without a desktop viewer; Ctrl+C stops')
-    parser.add_argument('--input-source', choices=['webxr', 'native'], default='webxr')
-    parser.add_argument('--native-host', default='127.0.0.1', help='simulation UDP binding; use LAN IP for Quest')
-    parser.add_argument('--native-port', type=int, default=5006)
-    parser.add_argument('--native-key', type=Path, help='optional signed native protocol, same as physical input')
-    parser.add_argument('--native-client-host', help='LAN address exported to Quest connection.json')
     parser.add_argument('--camera-fps', type=float, default=30.)
     parser.add_argument('--no-wrist-views', action='store_true',help='hide desktop wrist views in continuous mode')
     parser.add_argument('--record-input', type=Path, help='canonical JSONL, starts after startup with released grips')
@@ -75,9 +66,6 @@ def main():
     sim = create_sim(args.config, task=args.task, start_at_zero=selected_task == 'teleop')
     if not 1 <= args.camera_fps <= 60:
         raise ValueError('camera-fps must be in [1,60]')
-    if args.input_source == 'native' and sim.fixed_basis is None:
-        raise ValueError('native input requires fixed reference config, e.g. sim/vr_neck_config.json')
-    sim.config['input_source'] = args.input_source
     if args.headless_check:
         startup_seconds = 0.
         if sim.startup is not None:
@@ -97,10 +85,7 @@ def main():
     from mujoco import viewer as mjviewer
     bridge = BrowserBridge(args.host, args.port)
     bridge.start()
-    if args.input_source == 'native':
-        print(f'电脑浏览器打开 https://{local_ip()}:{args.port} 作为控制面板；Quest 运行原生应用，无需进入网页沉浸式。', flush=True)
-    else:
-        print(f'Quest 浏览器打开 https://{local_ip()}:{args.port}，确认本地证书，点击进入 VR。', flush=True)
+    print(f'Quest 浏览器打开 https://{local_ip()}:{args.port}，确认本地证书，点击进入 VR。', flush=True)
     if sim.config.get('interaction_mode') == 'continuous':
         print('仅仿真：开始时双手松握静止自动校准一次；握把按住连续跟随，松开保持。A/B/X/Y无动作。仿真角落显示中文状态。', flush=True)
     elif hasattr(sim, 'preview_targets'):
@@ -109,7 +94,7 @@ def main():
         print('先松开两侧握把，再按住控制；扳机张开夹爪。松手/断线保持。仅仿真，'+('Ctrl+C退出。' if args.no_viewer else '关窗退出。'), flush=True)
     if sim.startup:
         print('空场景：从双臂零位用12秒平滑进入VR准备姿态，稳定后才接受握把输入。', flush=True)
-    native = cameras = recorder = diagnostics = None
+    cameras = recorder = diagnostics = None
     try:
         if args.diagnostics:
             from live_diagnostics import LiveDiagnostics
@@ -124,17 +109,6 @@ def main():
         if args.record_input:
             from teleop_recording import InputRecorder
             recorder = InputRecorder(args.record_input)
-        if args.input_source == 'native':
-            if args.native_key:
-                from secure_native import SecureNativeReceiver,credential
-                key=credential(args.native_key)
-                native=SecureNativeReceiver(key,args.native_host,args.native_port)
-                path=native.export_client(SIM_DIR/'.vr-runtime/native-client.json',key,args.native_client_host or local_ip())
-                print(f'Quest模拟连接配置：{path}（本次启动有效）',flush=True)
-            else:
-                from native_input import NativeUDP
-                native = NativeUDP(args.native_host, args.native_port)
-            print(f'仅仿真原生输入：{native.address}；固定参考系，等待先松开再握住。', flush=True)
         def viewer_key(key):
             action = 'recalibrate' if key == ord('C') else 'reset_task' if key == ord('R') and sim.task else None
             if continuous_view and action:
@@ -166,7 +140,7 @@ def main():
                 elapsed = now-last
                 dt = min(elapsed, 0.05)
                 last = now
-                tick(sim, bridge, now, dt, native, recorder, diagnostics)
+                tick(sim, bridge, now, dt, recorder, diagnostics)
                 steps = clock.advance(elapsed)
                 if steps:
                     try:
@@ -208,7 +182,6 @@ def main():
                 status['timing'] = {**clock.status(), 'period_ms': elapsed*1000,
                     'camera_render_requested': wrist_views or web_cameras,
                     'camera_error': cameras.error, 'camera_age_ms': (now-bridge.camera_timestamp)*1000 if bridge.camera_timestamp else None}
-                if native is not None and hasattr(native,'status'):status['native']=native.status()
                 if diagnostics:
                     status['network']=diagnostics.snapshot(now,bridge.owner)
                     diagnostics.write(status,now)
@@ -218,7 +191,6 @@ def main():
         pass
     finally:
         if cameras is not None: cameras.close()
-        if native is not None: native.close()
         if recorder is not None: recorder.close()
         if diagnostics is not None: diagnostics.close()
         bridge.close()

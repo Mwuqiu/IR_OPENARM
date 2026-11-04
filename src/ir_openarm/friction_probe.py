@@ -16,7 +16,7 @@ FILES=['friction_probe_real.py','sim/friction_probe.py','sim/analyze_friction_pr
        'gravity_drag.py','ir_openarm/mirror_process.py','sim/hardware_mirror.py',
        'config/vr_hardware.json','config/dual_arm_ports.json','config/gravity_drag_left.json',
        'config/gravity_drag_right.json','config/joint_calibration.json','config/joint_calibration_right.json',
-       'joint_ranges.json','joint_ranges_right.json','sim/openarm_v2_teleop.xml','sim/vr_neck_config.json']
+       'joint_ranges.json','joint_ranges_right.json','sim/openarm_v2_teleop.xml','sim/vr_config.json']
 
 
 def fingerprints():return {f:digest(ROOT/f) for f in FILES}

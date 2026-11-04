@@ -1,4 +1,4 @@
-"""Offline integration: TCP Jacobians, input continuity, native UDP, replay."""
+"""Offline integration: TCP Jacobians, input continuity, replay."""
 import asyncio
 import copy
 import json
@@ -16,7 +16,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'sim'))
 from ir_openarm.vr_core import DualArmVR, rotation_vector
 from vr_dual import tick
-from native_input import QuestAdapter, NativeUDP
 from ir_openarm.control_clock import PhysicsClock
 from offline_teleop import ReplayBridge, canonical, replay, scenario, load_records
 from teleop_recording import InputRecorder
@@ -24,15 +23,12 @@ from ir_openarm.input_batch import coalesce_inputs
 from ir_openarm.vr_server import BrowserBridge
 
 
-def native(stamp=1., grip=0.):
-    pose = dict(x=0., y=1.2, z=.4, qx=0., qy=0., qz=0., qw=1.)
-    return {'t': stamp, 'v': 0, 'vl': 0, 'vr': 0,
-            'lc': pose, 'rc': dict(pose), 'lg': grip, 'rg': grip, 'lt': 0., 'rt': 0.}
+FIXED = {'reference_mode': 'fixed', 'reference_basis': [[0, 0, -1], [-1, 0, 0], [0, 1, 0]]}
 
 
 class GeometryTests(unittest.TestCase):
     def sim(self):
-        return DualArmVR(ROOT/'sim/vr_neck_config.json')
+        return DualArmVR(ROOT/'sim/vr_config.json', config_overrides=dict(FIXED))
 
     def test_tool_point_jacobian_matches_finite_difference(self):
         s = self.sim()
@@ -128,61 +124,9 @@ class GeometryTests(unittest.TestCase):
         self.assertAlmostEqual(c.status()['realtime_ratio'], .18/.33)
 
 
-class NativeTests(unittest.TestCase):
-    def test_native_and_webxr_coordinate_mapping_agree(self):
-        a = QuestAdapter()
-        m = native()
-        m['lc']['z'] += .02
-        p = a.convert(m, 10.)
-        self.assertAlmostEqual(p['controllers']['left']['position'][2], -.42)
-        s = DualArmVR(ROOT/'sim/vr_neck_config.json')
-        s.accept(a.convert(native(2., 0), 11.), 11.)
-        s.accept(a.convert(native(3., 1), 12.), 12.)
-        original = s.tcp('left')[0]
-        m = native(4., 1)
-        m['lc']['z'] += .02
-        s.accept(a.convert(m, 13.), 13.)
-        np.testing.assert_allclose(s.arms['left']['raw_target'][0], original+[.02, 0, 0])
-
-    def test_stale_missing_validity_and_repeated_packets(self):
-        a = QuestAdapter()
-        self.assertIsNotNone(a.convert(native(), 1.))
-        self.assertIsNone(a.convert(native(), 1.1))
-        m = native(2.)
-        m['vl'] = 1
-        p = a.convert(m, 2.)
-        self.assertNotIn('left', p['controllers'])
-        self.assertIn('right', p['controllers'])
-        m = native(3.)
-        del m['v']
-        self.assertEqual(a.convert(m, 3.)['controllers'], {})
-
-    def test_delayed_queue_is_not_fresh_tracking(self):
-        a = QuestAdapter()
-        a.convert(native(1.), 10.)
-        self.assertEqual(a.convert(native(1.1), 11.)['controllers'], {})
-
-    def test_udp_loopback_rejects_second_sender_and_duplicates(self):
-        receiver = NativeUDP(port=0)
-        sender, other = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            sender.sendto(json.dumps(native()).encode(), receiver.address)
-            deadline = time.monotonic()+1
-            frames = []
-            while not frames and time.monotonic() < deadline:
-                frames = receiver.drain()
-            self.assertEqual(len(frames), 1)
-            sender.sendto(json.dumps(native()).encode(), receiver.address)
-            other.sendto(json.dumps(native(2.)).encode(), receiver.address)
-            time.sleep(.01)
-            self.assertEqual(receiver.drain(), [])
-        finally:
-            receiver.close();sender.close();other.close()
-
-
 class IntegrationTests(unittest.TestCase):
     def test_recording_saves_initial_state_and_replays_without_devices(self):
-        s = DualArmVR(ROOT/'sim/vr_neck_config.json')
+        s = DualArmVR(ROOT/'sim/vr_config.json', config_overrides=dict(FIXED))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'input.jsonl'
             recorder = InputRecorder(path)
@@ -202,7 +146,7 @@ class IntegrationTests(unittest.TestCase):
         records = scenario('translate_x_plus', 'left', duration=3.)
         with tempfile.TemporaryDirectory() as tmp:
             paths = [Path(tmp)/f'{n}.jsonl' for n in range(2)]
-            reports = [replay(records, ROOT/'sim/vr_neck_config.json', path, 3.) for path in paths]
+            reports = [replay(records, ROOT/'sim/vr_config.json', path, 3.) for path in paths]
             self.assertEqual(paths[0].read_bytes(), paths[1].read_bytes())
             self.assertLess(reports[0]['arms']['left']['steady_mm']['p95'], 5.)
 
@@ -220,7 +164,7 @@ class IntegrationTests(unittest.TestCase):
                 async with connect(url+'/ws?pair=offline-test', ssl=ctx, origin=origin) as owner:
                     async with connect(url+'/observe?pair=offline-test', ssl=ctx, origin=origin) as observer:
                         await observer.send(json.dumps({'action': 'status'}))
-                        self.assertEqual(json.loads(await observer.recv()), {'test': 42})
+                        self.assertEqual(json.loads(await observer.recv())['test'], 42)
                         self.assertIsNotNone(b.owner)
                         self.assertEqual(b.drain(), [])
                         await observer.send(json.dumps({'action': 'enable'}))

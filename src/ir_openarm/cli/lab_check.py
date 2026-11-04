@@ -62,7 +62,6 @@ def main():
             x.add_argument('--case',choices=CASES,required=True);x.add_argument('--event-after',type=float,default=5)
             x.add_argument('--observed',action='store_true');x.add_argument('--notes',default='')
     x=sub.add_parser('template');x.add_argument('--kind',choices=('zero-check','tcp-check','orientation','frame-fit'),required=True);x.add_argument('--side',choices=('left','right'),required=True);x.add_argument('--tool-id',required=True);x.add_argument('--out',type=Path,required=True)
-    x=sub.add_parser('native-key');x.add_argument('--out',type=Path,required=True)
     x=sub.add_parser('camera-check');x.add_argument('--config',type=Path);x.add_argument('--synthetic',action='store_true');x.add_argument('--seconds',type=float,default=8);x.add_argument('--observed',action='store_true');x.add_argument('--out',type=Path,required=True)
     x=sub.add_parser('install-tcp');x.add_argument('--left',type=Path,required=True);x.add_argument('--right',type=Path,required=True);x.add_argument('--left-orientation',type=Path);x.add_argument('--right-orientation',type=Path)
     x=sub.add_parser('trajectory');x.add_argument('args',nargs=argparse.REMAINDER)
@@ -117,9 +116,6 @@ def main():
     elif args.command=='template':
         from ir_openarm.commissioning.templates import template
         save(args.out,template(args.kind,args.side,args.tool_id))
-    elif args.command=='native-key':
-        from secure_native import credential
-        credential(args.out,create=True);print('Native key written (contents withheld):',args.out)
     elif args.command=='camera-check':
         from ir_openarm.commissioning.camera_check import check
         result=check(args.config,args.synthetic,args.seconds,args.observed,args.out);save(args.out/'result.json',result)
@@ -155,13 +151,12 @@ def main():
         stamp=datetime.now().strftime('%Y%m%d_%H%M%S_%f')
         # Translation only; preserve existing orientation, never invent it from a pivot fit.
         updates=[]
-        for name in ('vr_config.json','vr_neck_config.json'):
-            path=_sim_dir()/name;c=json.loads(path.read_text())
-            for side in frames:
-                frames[side]['quaternion_xyzw']=orientations.get(side,c.get('tcp_frames',{}).get(side,{}).get('quaternion_xyzw',[0,0,0,1]))
-                frames[side]['calibrated']=side in orientations;frames[side]['orientation_calibrated']=side in orientations
-                c.setdefault('tcp_frames',{})[side]=dict(frames[side])
-            updates.append((path,c))
+        path=_sim_dir()/'vr_config.json';c=json.loads(path.read_text())
+        for side in frames:
+            frames[side]['quaternion_xyzw']=orientations.get(side,c.get('tcp_frames',{}).get(side,{}).get('quaternion_xyzw',[0,0,0,1]))
+            frames[side]['calibrated']=side in orientations;frames[side]['orientation_calibrated']=side in orientations
+            c.setdefault('tcp_frames',{})[side]=dict(frames[side])
+        updates.append((path,c))
         for path,c in updates:
             path.with_name(path.name+'.'+stamp+'.bak').write_bytes(path.read_bytes())
             path.write_text(json.dumps(c,indent=2)+'\n')

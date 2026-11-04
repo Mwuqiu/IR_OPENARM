@@ -10,7 +10,8 @@ from heading_calibration import HeadingCalibration
 from ir_openarm.vr_core import DualArmVR
 from teleop_recording import InputRecorder
 from offline_teleop import replay, load_records
-CONFIG = Path(__file__).resolve().parents[1]/'sim/vr_web_neck_config.json'
+CONFIG = Path(__file__).resolve().parents[1]/'sim/vr_config.json'
+CALIBRATED = {'reference_mode': 'calibrated'}
 
 
 def packet(n, position=(0, 1, 0), grip=False, session='quest', epoch=0):
@@ -32,7 +33,7 @@ def calibrate(sim, forward):
 class HeadingTests(unittest.TestCase):
     def test_arbitrary_yaw_forward_left_up_for_both_arms(self):
         for yaw in (0, .7, np.pi/2, np.pi, -np.pi/2):
-            sim = DualArmVR(CONFIG)
+            sim = DualArmVR(CONFIG, config_overrides=dict(CALIBRATED))
             forward = np.array([np.sin(yaw),0,-np.cos(yaw)])
             self.assertNotIn('vr', sim.allowed_actions())
             end = calibrate(sim, forward)
@@ -53,7 +54,7 @@ class HeadingTests(unittest.TestCase):
 
     def test_new_session_or_reference_epoch_invalidates_calibration(self):
         for session,epoch in [('new',0),('quest',1)]:
-            sim=DualArmVR(CONFIG);calibrate(sim,np.array([0,0,-1]))
+            sim=DualArmVR(CONFIG, config_overrides=dict(CALIBRATED));calibrate(sim,np.array([0,0,-1]))
             sim.accept({'session':'pc','action':'vr'}, .04)
             sim.accept(packet(3,session=session,epoch=epoch), .06)
             self.assertEqual(sim.mode,'hold')
@@ -75,7 +76,7 @@ class HeadingTests(unittest.TestCase):
         self.assertIsNone(c.basis)
 
     def test_recording_preserves_calibrated_reference_for_replay(self):
-        sim=DualArmVR(CONFIG);end=calibrate(sim,np.array([1,0,0]))
+        sim=DualArmVR(CONFIG, config_overrides=dict(CALIBRATED));end=calibrate(sim,np.array([1,0,0]))
         sim.accept({'session':'pc','action':'vr'}, .04)
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'input.jsonl';rec=InputRecorder(path)

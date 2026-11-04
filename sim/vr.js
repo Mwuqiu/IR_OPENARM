@@ -53,7 +53,7 @@ function startQuestInput(next=null){
  transmit({action:'start_input',request_id:id});renderStatus();
 }
 function send(controllers={},head=null){
- if(observing||desktopConsole||telemetry.input?.source==='native')return;
+ if(observing||desktopConsole)return;
  if(hardware()){
   const wasReady=hardwareCalibration.stage==='ready';
   if(fresh()&&telemetry.control?.mode==='vr')hardwareCalibration.update(controllers,head,performance.now());
@@ -323,7 +323,7 @@ function onFrame(t,frame){
   if(viewer)for(const view of viewer.views){const v=layer.getViewport(view);gl.viewport(v.x,v.y,v.width,v.height);draw(view);}
  }
 }
-function holdIfEnabled(){if(desktopConsole||observing||telemetry.input?.source==='native')return;if(hardware()){hardwareCalibration.interrupt('操作暂停。');calibrationRequest=null;}if(telemetry.control?.enabled)sendAction(continuous()?'input_pause':'hold');}
+function holdIfEnabled(){if(desktopConsole||observing)return;if(hardware()){hardwareCalibration.interrupt('操作暂停。');calibrationRequest=null;}if(telemetry.control?.enabled)sendAction(continuous()?'input_pause':'hold');}
 function updateDirectEntry(){
  const button=$('#enter-three'),blocked=hardware()&&!(telemetry.cameras?.backend==='real'&&telemetry.cameras?.configured);
  const disabled=!!session||xrBusy||blocked;
@@ -358,7 +358,7 @@ enter.onclick=async()=>{
  try{
   if(session){await session.end();return;}
   if(desktopConsole)throw Error('请在 Quest 的手柄采集页进入 XR');
-  if(inputOnly&&!hardware()&&(telemetry.input?.source!=='webxr'||!['fixed','calibrated'].includes(telemetry.input?.reference_mode)))throw Error('纯输入页需要固定或显式校准参考系的 WebXR 仿真后端');
+  if(inputOnly&&!hardware()&&!['fixed','calibrated'].includes(telemetry.input?.reference_mode))throw Error('纯输入页需要固定或显式校准参考系的 WebXR 仿真后端');
   if(!navigator.xr?.requestSession)throw Error('WebXR不可用：请在Quest浏览器直接打开本页HTTPS地址，并允许VR权限');
   xrBusy=true;xrMode=viewMode.value;updateView();
   session=await navigator.xr.requestSession(xrMode==='passthrough'?'immersive-ar':'immersive-vr',{requiredFeatures:['local-floor']});

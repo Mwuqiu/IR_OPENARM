@@ -29,7 +29,7 @@ def main():
     for name in ('vr_browser','vr_panel'):run(name,['node','tests/test_'+name+'.cjs'])
     run('javascript_syntax',['node','--check','sim/vr.js'])
     files=['lab_check.py','hold_check.py','vr_real.py','probe_real.py','sim/vr_dual.py','sim/vr_server.py',
-           'sim/native_input.py','sim/secure_native.py','sim/real_cameras.py','sim/probe_validation.py']
+           'sim/real_cameras.py','sim/probe_validation.py']
     files+=list(map(str,(ROOT/'ir_openarm/commissioning').glob('*.py')))
     run('python_syntax',[sys.executable,'-m','py_compile',*files])
     run('doctor',[sys.executable,'lab_check.py','doctor','--out',str(out/'doctor.json')])

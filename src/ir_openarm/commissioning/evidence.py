@@ -9,7 +9,7 @@ import uuid
 STEPS=('read_only_preflight','zero_left','zero_right','tcp_pivot_left','tcp_pivot_right',
        'tcp_orientation_left','tcp_orientation_right','external_tcp_left','external_tcp_right','static_hold','joint_trajectory','cartesian_trajectory',
        'vr_clutch_left','vr_clutch_right','vr_release','vr_tracking_loss','vr_disconnect',
-       'vr_reconnect','vr_disable','real_cameras','neck_tracking')
+       'vr_reconnect','vr_disable','real_cameras')
 
 
 def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -23,7 +23,7 @@ def context():
              'gravity_drag_right.json', 'joint_calibration.json', 'joint_calibration_right.json',
              'joint_ranges.json', 'joint_ranges_right.json']
     result = {f'config/{name}': sha(cfg / name) if (cfg / name).exists() else None for name in names}
-    for name in ('vr_config.json', 'vr_neck_config.json'):
+    for name in ('vr_config.json',):
         path = (sim / name) if sim else None
         result[f'sim/{name}'] = sha(path) if path and path.exists() else None
     return result

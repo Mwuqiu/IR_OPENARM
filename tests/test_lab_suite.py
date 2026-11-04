@@ -1,4 +1,4 @@
-"""Offline lab suite tests: metrology, evidence integrity, observation and native auth."""
+"""Offline lab suite tests: metrology, evidence integrity and observation."""
 import base64
 import copy
 import hashlib
@@ -18,11 +18,8 @@ from ir_openarm.commissioning import evidence
 from ir_openarm.commissioning.metrology import pivot_fit,zero_check,tcp_accuracy
 from ir_openarm.commissioning.runtime import hold_metrics
 from ir_openarm.commissioning.observer import analyze,stationary_pose
-from secure_native import Authenticator,SecureNativeReceiver,encode,credential
-from native_input import QuestAdapter
 from ir_openarm.real_cameras import validate as camera_config
 from ir_openarm.vr_core import rotation_step
-from tests.test_teleop_offline import native
 
 
 class MetrologyTests(unittest.TestCase):
@@ -85,50 +82,6 @@ class EvidenceTests(unittest.TestCase):
             root=evidence.initialize(Path(tmp)/'session');p=Path(tmp)/'r.json'
             p.write_text(json.dumps(dict(backend='hardware',acceptance_step='static_hold',passed=True,context={})))
             with self.assertRaisesRegex(ValueError,'configuration changed'):evidence.record(root,'static_hold',p)
-
-
-class NativeTests(unittest.TestCase):
-    key='ab'*32;nonce='cd'*16
-    def test_signature_replay_and_boot_nonce(self):
-        a=Authenticator(self.key,self.nonce);peer=('127.0.0.1',123)
-        packet=encode(self.key,self.nonce,'client',1,native())
-        kind,p=a.accept(packet,peer,1.);self.assertEqual(kind,'packet');self.assertEqual(p['source'],'native')
-        self.assertEqual(a.accept(packet,peer,1.1)[0],'ignored')
-        self.assertEqual(Authenticator(self.key,'ee'*16).accept(packet,peer,1)[0],'ignored')
-        changed=json.loads(packet);changed['sequence']=2
-        self.assertEqual(a.accept(json.dumps(changed).encode(),peer,2)[0],'ignored')
-        self.assertEqual(a.last_sequence,1)
-
-    def test_native_client_mac_contract_is_explicit(self):
-        data=json.loads(encode(self.key,self.nonce,'abc',17,native()))
-        signed='\n'.join([self.nonce,'abc','17',data['payload']]).encode('utf8')
-        self.assertEqual(data['mac'],hmac.new(bytes.fromhex(self.key),signed,hashlib.sha256).hexdigest())
-        self.assertEqual(json.loads(base64.b64decode(data['payload']))['v'],0)
-
-    def test_bad_authenticated_payload_releases_and_other_peer_cannot_take_over(self):
-        a=Authenticator(self.key,self.nonce);peer=('127.0.0.1',1)
-        self.assertEqual(a.accept(encode(self.key,self.nonce,'a',1,native()),peer,1)[0],'packet')
-        bad=native(2);bad['lc']['x']=None
-        self.assertEqual(a.accept(encode(self.key,self.nonce,'a',2,bad),peer,2)[0],'loss')
-        self.assertEqual(a.accept(encode(self.key,self.nonce,'b',3,native(3)),('127.0.0.1',2),3)[0],'ignored')
-
-    def test_boolean_tracking_flag_is_not_valid(self):
-        p=native();p['vl']=False
-        self.assertNotIn('left',QuestAdapter().convert(p,1)['controllers'])
-
-    def test_loopback_native_transport_has_fresh_boot_and_private_key(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            key=credential(Path(tmp)/'key.json',create=True)
-            self.assertEqual((Path(tmp)/'key.json').stat().st_mode&0o777,0o600)
-            r=SecureNativeReceiver(key,port=0);sender=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
-            try:
-                sender.sendto(encode(key,r.nonce,'client',1,native()),r.address)
-                import select
-                self.assertTrue(select.select([r.socket],[],[],1)[0])
-                frames=r.drain();self.assertEqual(len(frames),1)
-                self.assertTrue(r.status()['connected'])
-                self.assertTrue(all(r.status()['tracking_valid'].values()))
-            finally:sender.close();r.close()
 
 
 class HoldAndObserverTests(unittest.TestCase):
@@ -204,7 +157,7 @@ class AdditionalMetrologyTests(unittest.TestCase):
         import ir_openarm.cli.lab_check as lab_check
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);(root/'sim').mkdir()
-            for name in ('vr_config.json','vr_neck_config.json'):(root/'sim'/name).write_text('{}')
+            (root/'sim'/'vr_config.json').write_text('{}')
             args=['lab_check','install-tcp'];docs={}
             for side in ('left','right'):
                 pivot=dict(backend='hardware',side=side,kind='tcp_pivot',passed=True,context=evidence.context(),tool_id=side+'-probe',position_m=[0,0,.1])
@@ -228,28 +181,21 @@ class HardwareRoutingTests(unittest.TestCase):
         from tests.test_vr_hardware import HardwareTests
         return HardwareTests()
 
-    def test_native_filters_browser_pose_but_keeps_local_panel_stop(self):
-        from ir_openarm.commissioning.routing import route
-        p=route([(None,1),({'session':'browser','controllers':{}},2),({'session':'browser','action':'disable'},3)],
-                [({'session':'native','controllers':{}},2.5)],'vr',True,4)
-        self.assertEqual([x[0]['session'] for x in p],['native','browser'])
-        h=self.helper();b=h.enabled();h.cycle(b,[x[0] for x in p]);h.assert_disabled(b)
-
     def test_camera_loss_barrier_holds_before_write_and_does_not_auto_resume(self):
         from ir_openarm.commissioning.routing import route
         from tests.test_vr_sim import packet
         h=self.helper();b=h.enabled();b.action('vr');h.cycle(b,[packet(False)]);h.cycle(b,[packet(True)])
         self.assertTrue(b.sim.arms['left']['engaged'])
-        now=time.monotonic();packets=route([(packet(True),now)],None,'vr',False,now)
+        now=time.monotonic();packets=route([(packet(True),now)],'vr',False,now)
         h.cycle(b,[p for p,t in packets]);self.assertEqual(b.sim.mode,'hold')
         self.assertTrue(b.enabled);self.assertFalse(any(a['engaged'] for a in b.sim.arms.values()))
-        h.cycle(b,[p for p,t in route([(packet(True),now)],None,'hold',True,now)])
+        h.cycle(b,[p for p,t in route([(packet(True),now)],'hold',True,now)])
         self.assertEqual(b.sim.mode,'hold');b.disable('test cleanup')
 
     def test_camera_loss_blocks_vr_request_in_same_cycle(self):
         from ir_openarm.commissioning.routing import route
         h=self.helper();b=h.enabled();now=time.monotonic()
-        rows=route([({'session':'browser','action':'vr'},now)],None,'hold',False,now)
+        rows=route([({'session':'browser','action':'vr'},now)],'hold',False,now)
         h.cycle(b,[p for p,t in rows]);self.assertEqual(b.sim.mode,'hold');b.disable('test cleanup')
 
     def test_hold_cancellation_and_partial_enable_cleanup(self):
@@ -315,11 +261,11 @@ class TransportIntegrationTests(unittest.TestCase):
                 self.assertEqual(e.exception.code,503)
             finally:stop.set();thread.join(2);bridge.close()
 
-    def test_frozen_feedback_and_native_reconnect_fail_closed(self):
+    def test_frozen_feedback_and_reconnect_fail_closed(self):
         helper=HoldAndObserverTests();rows=[]
         for n in range(200):
             s=helper.telemetry();s['left']['engaged']=False;s['control']['mode']='hold'
-            s['native']={'connected':n>=100};s['input_owner_connected']=False
+            s['input_owner_connected']=n>=100
             s['server_monotonic_s']=100+n*.05
             for a in s['metrology'].values():a['feedback_monotonic_s']=100+n*.05-.01
             rows.append(dict(time_s=n*.05,status=s))
@@ -340,16 +286,6 @@ class TransportIntegrationTests(unittest.TestCase):
             p.write_text(json.dumps(dict(backend='hardware',acceptance_step='joint_trajectory',side='left',
                                         passed=True,disabled_confirmed=True,context=evidence.context())))
             with self.assertRaisesRegex(ValueError,'dual-arm'):evidence.record(root,'joint_trajectory',p)
-
-class NativeShapeTests(unittest.TestCase):
-    def test_authenticated_corrupt_pose_clears_transport_freshness(self):
-        key='12'*32;nonce='34'*16;peer=('127.0.0.1',7)
-        for mutate in (lambda p:p['lc'].update(qw=0),lambda p:p.update(reference_epoch=True)):
-            a=Authenticator(key,nonce)
-            self.assertEqual(a.accept(encode(key,nonce,'test',1,native(1)),peer,1)[0],'packet')
-            p=native(2);mutate(p)
-            self.assertEqual(a.accept(encode(key,nonce,'test',2,p),peer,2)[0],'loss')
-            self.assertIsNone(a.last_arrival);self.assertFalse(any(a.valid_hands.values()))
 
 class StaticHoldLifecycleTests(unittest.TestCase):
     def test_completed_hold_stays_enabled_until_local_stop_then_confirms_disable(self):
