@@ -1,21 +1,21 @@
 {
   "kp": [
-    120.0,
-    120.0,
-    120.0,
-    120.0,
-    35.0,
-    35.0,
-    35.0
+    24,
+    30,
+    24,
+    24,
+    7.8,
+    7.8,
+    6.5
   ],
   "kd": [
-    4.5,
-    4.5,
-    4.0,
-    4.5,
+    1.5,
     1.8,
-    1.8,
-    1.6
+    1.2,
+    1.5,
+    0.6,
+    0.6,
+    0.5
   ],
   "target_speed_rad_s": 0.25,
   "target_accel_rad_s2": 0.5,
@@ -28,7 +28,7 @@
   "transition_min_s": 12.0,
   "settle_timeout_s": 5.0,
   "max_cycle_s": 0.2,
-  "requested_hz": 60,
+  "requested_hz": 30,
   "max_target_position_error_m": 0.05,
   "max_target_rotation_error_rad": 0.45,
   "max_target_rotation_speed_rad_s": 1.0,

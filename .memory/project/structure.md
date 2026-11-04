@@ -7,3 +7,10 @@
 - 本机代理变量损坏：pip/git 网络操作需 `env -u http_proxy -u https_proxy ...` 前缀或 curl --noproxy。
 - 实机确认偏好：一次回车；会话交互全部回调注入（confirm/log/stop_watcher）。
 - 旧仓库 ~/Documents/IR_OpenArm 为只读参考（12GB 旧日志在其中）。
+
+## VR 代码精简（2026-11-04）
+- 原生 Quest APK 输入链已删除（native_input/secure_native/quest_usb_relay/native/Unity 工程/neck 配置）：真机 32 会话 100% WebXR，2026-10-25 已弃用 APK。输入只有 WebXR 一条路。
+- preview/execute 预览模式已删除（2026-10-26 文档宣布退役）；仿真交互只剩默认 teleop 与 continuous（pick-place 依赖 continuous）。
+- heading_calibration/joint_trajectory/pick_place 在包内（src/ir_openarm/），库不再依赖 sim/。
+- 测试共享输入驱动在 tests/vr_driver.py（Driver/frame）。
+- 旧日志（12GB）在只读仓库 ~/Documents/IR_OpenArm/logs。
