@@ -14,7 +14,7 @@ bash scripts/install_linux.sh                    # 建 .venv 并装依赖，默�
 
 - 不想用镜像：`bash scripts/install_linux.sh --no-mirror`
 - 指定 Python：`PYTHON=python3.12 bash scripts/install_linux.sh`
-- 也可以手动装：`python3 -m venv .venv && .venv/bin/pip install -e ".[sim]"`
+- 也可以手动装：`python3 -m venv .venv && .venv/bin/pip install -e ".[sim,dev]"`
 
 脚本最后会自检。打印出“仿真模型加载成功”就说明装好了。
 
@@ -56,6 +56,7 @@ bash scripts/install_linux.sh                    # 建 .venv 并装依赖，默�
 
 | 现象 | 处理 |
 |---|---|
+| 解压后 `docs/` 里的中文文件名乱码 | 改用 `python3 -m zipfile -e IR_OpenArm_*.zip .` 解压（不影响运行，只影响文档文件名） |
 | 窗口里的中文是方框 | `sudo apt install fonts-noto-cjk` |
 | 打不开仿真窗口（ssh、无显示器） | 加 `--no-viewer`；或者在有桌面的机器上运行 |
 | 窗口黑屏 / OpenGL 报错 | 先试 `MUJOCO_GL=glfw`；虚拟机或远程桌面需要支持 OpenGL |

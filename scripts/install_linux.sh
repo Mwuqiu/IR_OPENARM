@@ -26,9 +26,9 @@ if [[ ! -x .venv/bin/python ]]; then
     "$PY" -m venv .venv || { echo "创建失败。Ubuntu/Debian：sudo apt install python3-venv" >&2; exit 1; }
 fi
 
-echo "== 3/4 安装依赖（numpy、pyserial、mujoco、Pillow）=="
+echo "== 3/4 安装依赖（numpy、pyserial、mujoco、Pillow、scipy）=="
 .venv/bin/python -m pip install -q --upgrade pip "${MIRROR[@]}"
-.venv/bin/python -m pip install -q -e ".[sim]" "${MIRROR[@]}"
+.venv/bin/python -m pip install -q -e ".[sim,dev]" "${MIRROR[@]}"
 
 echo "== 4/4 自检 =="
 .venv/bin/python - <<'EOF'
