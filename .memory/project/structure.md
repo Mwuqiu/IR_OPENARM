@@ -14,3 +14,8 @@
 - heading_calibration/joint_trajectory/pick_place 在包内（src/ir_openarm/），库不再依赖 sim/。
 - 测试共享输入驱动在 tests/vr_driver.py（Driver/frame）。
 - 旧日志（12GB）在只读仓库 ~/Documents/IR_OpenArm/logs。
+
+## 键盘遥操作（2026-11-04）
+- `ir_openarm/keyboard_teleop.py`（库）+ `cli/keyboard_teleop.py`（入口 `ir-openarm-keyboard`，默认仿真，`--hardware` 真机）。按键→与 Quest 同格式位姿包（固定单位参考系），下游完全复用 VR 链路与真机整帧校验。
+- 键位：左 QWE/ASD、右 UIO/JKL 镜像；Shift=同键旋转（准模式）；回车跟随、空格保持、1/2/3 步长、0 回准备、Esc 退出。说明 docs/键盘遥操作_20261104.md。
+- 重新安装入口点：pip -e 因缺 setuptools/代理失败时用 `env -u http_proxy -u https_proxy uv pip install --python .venv/bin/python -e . --no-deps`。
