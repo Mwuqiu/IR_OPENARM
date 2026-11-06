@@ -7,20 +7,13 @@
 仿真窗口里直接画，也能由真机的只读镜像进程从日志里读出来画。
 """
 import math
-from pathlib import Path
 
 import mujoco
 import numpy as np
 
+from .fonts import find_cjk_font
 from .keyboard_teleop import KEYMAP, STEP_NAMES, STEPS, SIDES
 
-FONT_CANDIDATES = (
-    '/System/Library/Fonts/Hiragino Sans GB.ttc',
-    '/System/Library/Fonts/STHeiti Medium.ttc',
-    '/System/Library/Fonts/STHeiti Light.ttc',
-    '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
-    '/usr/share/fonts/opentype/noto-cjk/NotoSansCJK-Regular.ttc',
-)
 # Physical layout of each hand's cluster (rows top -> bottom).
 CLUSTERS = {'left': (('q', 'w', 'e'), ('a', 's', 'd')),
             'right': (('u', 'i', 'o'), ('j', 'k', 'l'))}
@@ -84,7 +77,10 @@ class KeyboardHud:
     def __init__(self, font_path=None):
         from PIL import ImageFont  # optional dependency: the 'sim' extra
         self._font = ImageFont
-        self.font_path = font_path or next((p for p in FONT_CANDIDATES if Path(p).exists()), None)
+        self.font_path = font_path or find_cjk_font()
+        if self.font_path is None:
+            print('未找到中文字体，窗口内面板会显示方框。'
+                  'Linux 可安装：sudo apt install fonts-noto-cjk', flush=True)
         self.fonts = {}
         self.last_update = -math.inf
         self.last_key = None

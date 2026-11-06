@@ -57,9 +57,8 @@ def hud_lines(status):
 
 class VRHud:
     def __init__(self):
-        fonts = [Path('/System/Library/Fonts/STHeiti Light.ttc'),
-                 Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc')]
-        self.font_path = next((p for p in fonts if p.exists()), None)
+        from ir_openarm.fonts import find_cjk_font
+        self.font_path = find_cjk_font()
         self.last_update = -1.
         self.camera_cache = {}
         self.camera_stamp = None

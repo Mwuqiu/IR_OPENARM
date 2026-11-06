@@ -178,9 +178,9 @@ class MirrorScene:
         if not state.grippers:lines.append('夹爪开度未接入反馈')
         elif state.feedback is None or any('8' not in state.feedback[s] for s in SIDES):
             lines.append('夹爪反馈暂不可用')
-        font_path=Path('/System/Library/Fonts/STHeiti Light.ttc')
-        if not font_path.exists():font_path=Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc')
-        font=ImageFont.truetype(str(font_path),18) if font_path.exists() else ImageFont.load_default()
+        from ir_openarm.fonts import find_cjk_font
+        font_path=find_cjk_font()
+        font=ImageFont.truetype(font_path,18) if font_path else ImageFont.load_default()
         image=Image.new('RGB',(440,24*len(lines)+24),'#101a26');draw=ImageDraw.Draw(image)
         for i,line in enumerate(lines):draw.text((12,10+i*24),line,font=font,fill='#72e5f4' if i in (0,3) else '#edf3fa')
         return image
