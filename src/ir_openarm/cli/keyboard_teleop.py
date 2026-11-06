@@ -71,22 +71,39 @@ def run_sim(args):
         viewer_ctx = nullcontext(None)
     else:
         from mujoco import viewer as mjviewer
+        def wrong_window(keycode):
+            # Keys typed into the MuJoCo window never drive the arms (no Shift
+            # info, and they collide with the viewer's own shortcuts); flag it.
+            teleop.wrong_window_at = time.monotonic()
         try:
-            viewer_ctx = mjviewer.launch_passive(sim.model, sim.data, show_left_ui=False, show_right_ui=False)
+            viewer_ctx = mjviewer.launch_passive(sim.model, sim.data, show_left_ui=False, show_right_ui=False,
+                                                 key_callback=wrong_window)
         except RuntimeError as exc:
             print(f'无法打开仿真窗口：{exc}\nmacOS 请用 .venv/bin/mjpython -m ir_openarm.cli.keyboard_teleop，'
                   '或加 --no-viewer 只看状态行。', flush=True)
             return 2
     from ..control_clock import PhysicsClock
-    print('仅仿真：键盘控制双臂。窗口里青色小球=当前末端目标。保持终端窗口在前台接收按键。')
+    hud = None
+    if not args.no_viewer:
+        try:
+            from ..keyboard_hud import KeyboardHud
+            hud = KeyboardHud()
+        except ImportError:
+            print('未安装 Pillow：窗口内不显示操作说明（pip install Pillow）。')
+    print('仅仿真：键盘控制双臂。窗口左上角是操作说明，青色小球=当前末端目标。保持终端窗口在前台接收按键。')
     print(KEY_CARD, flush=True)
     status = StatusLine()
     clock = PhysicsClock(sim.model.opt.timestep)
     period = 1 / sim.config['control_hz']
     with TerminalKeys() as keys, viewer_ctx as viewer:
         if viewer is not None:
-            viewer.cam.azimuth, viewer.cam.elevation, viewer.cam.distance = 180, -30, 1.6
-            viewer.cam.lookat[:] = [.25, 0, .4]
+            # View from behind the robot, matching the key directions:
+            # W/I go into the screen (+X), A/J go screen-left (+Y).
+            viewer.cam.azimuth, viewer.cam.elevation, viewer.cam.distance = 0, -40, 1.5
+            viewer.cam.lookat[:] = [.3, 0, .4]
+            # Undo visualization toggles from stray keys typed into the window
+            # (render flags such as wireframe are not exposed and cannot be).
+            vis_flags = viewer.opt.flags.copy()
         last = time.monotonic()
         while viewer is None or viewer.is_running():
             now = time.monotonic()
@@ -105,7 +122,10 @@ def run_sim(args):
                 sim.step(steps)
             if viewer is not None:
                 with viewer.lock():
+                    viewer.opt.flags[:] = vis_flags
                     draw_targets(viewer, sim)
+                if hud is not None:
+                    hud.update(viewer, teleop, now)
                 viewer.sync()
             status.show(teleop.status_line())
             time.sleep(max(0., period - (time.monotonic() - now)))

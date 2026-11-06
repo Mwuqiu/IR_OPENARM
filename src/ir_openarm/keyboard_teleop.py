@@ -89,7 +89,8 @@ def make_keyboard_sim(config_path=None, **kwargs):
 
 def parse_keys(data):
     """Terminal bytes -> key tokens. Escape sequences (arrows etc.) are dropped;
-    a lone ESC and Ctrl+C/Ctrl+D map to 'quit'."""
+    a lone ESC and Ctrl+C/Ctrl+D map to 'quit'. Focus reports (CSI I / CSI O,
+    enabled by TerminalKeys) become 'focus_in' / 'focus_out'."""
     text = data.decode('utf-8', errors='ignore') if isinstance(data, bytes) else data
     keys, i = [], 0
     while i < len(text):
@@ -102,6 +103,8 @@ def parse_keys(data):
                 if text[i + 1] == '[':
                     while j < len(text) and text[j] in '0123456789;?':
                         j += 1
+                    if j == i + 2 and j < len(text) and text[j] in 'IO':
+                        keys.append('focus_in' if text[j] == 'I' else 'focus_out')
                 i = j + 1 if j < len(text) and 0x40 <= ord(text[j]) <= 0x7e else j
                 continue
             keys.append('quit')
@@ -118,7 +121,13 @@ def parse_keys(data):
 
 
 class TerminalKeys:
-    """cbreak terminal (no echo, no line buffering; Ctrl+C still raises)."""
+    """cbreak terminal (no echo, no line buffering; Ctrl+C still raises).
+
+    Also turns on xterm focus reporting so the operator can be told live
+    whether keystrokes are reaching this terminal.
+    """
+    FOCUS_ON, FOCUS_OFF = b'\x1b[?1004h', b'\x1b[?1004l'
+
     def __init__(self, stream=None):
         self.stream = stream or sys.stdin
         self.fd = None
@@ -132,7 +141,13 @@ class TerminalKeys:
         self.fd = self.stream.fileno()
         self.saved = termios.tcgetattr(self.fd)
         tty.setcbreak(self.fd)
+        self._control(self.FOCUS_ON)
         return self
+
+    def _control(self, sequence):
+        out = sys.__stdout__
+        if out is not None and out.isatty():
+            os.write(out.fileno(), sequence)
 
     def read(self, timeout=0.):
         ready, _, _ = select.select([self.fd], [], [], timeout)
@@ -140,6 +155,7 @@ class TerminalKeys:
 
     def __exit__(self, *exc):
         import termios
+        self._control(self.FOCUS_OFF)
         if self.saved is not None:
             termios.tcsetattr(self.fd, termios.TCSADRAIN, self.saved)
         return False
@@ -173,6 +189,9 @@ class KeyboardTeleop:
         self.reanchor_idle_s, self.reanchor_fraction = reanchor_idle_s, reanchor_fraction
         self.settle_m, self.settle_rad = settle_m, settle_rad
         self.reanchors = 0
+        self.last_pressed = (None, -math.inf)
+        self.terminal_focus = None          # None=unknown (no focus reports yet)
+        self.wrong_window_at = -math.inf    # last key that landed in the sim window
         self.message = '按回车开始跟随。'
 
     # ---- operator input -------------------------------------------------
@@ -183,6 +202,11 @@ class KeyboardTeleop:
 
     def handle(self, key, now):
         """Apply one key; returns action packets to send before the pose packet."""
+        if key in ('focus_in', 'focus_out'):
+            self.terminal_focus = key == 'focus_in'
+            return []
+        self.terminal_focus = True          # a key arrived here, so we have focus
+        self.last_pressed = (key, now)
         if key == 'enter':
             self.following = True
             for s in SIDES:

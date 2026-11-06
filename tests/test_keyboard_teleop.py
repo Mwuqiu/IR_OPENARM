@@ -71,6 +71,54 @@ class KeymapTests(unittest.TestCase):
         self.assertEqual(parse_keys(b'\x1b[1;2Cw\x1b[15~a'), ['w', 'a'])  # shift-arrow, F5
         self.assertEqual(parse_keys(b'\x1b'), ['quit'])
 
+    def test_focus_reports_parse_and_do_not_count_as_keypresses(self):
+        self.assertEqual(parse_keys(b'\x1b[Iw\x1b[O\x1bOP'), ['focus_in', 'w', 'focus_out'])
+        kb = KeyboardTeleop(make_keyboard_sim(start_at_zero=False))
+        self.assertIsNone(kb.terminal_focus)
+        self.assertEqual(kb.handle('focus_out', 1.), [])
+        self.assertIs(kb.terminal_focus, False)
+        self.assertIsNone(kb.last_pressed[0])
+        kb.handle('2', 2.)  # any real key proves this terminal has focus
+        self.assertIs(kb.terminal_focus, True)
+        self.assertEqual(kb.last_pressed, ('2', 2.))
+
+
+class HudTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            from ir_openarm.keyboard_hud import KeyboardHud, focus_banner, key_labels
+        except ImportError:
+            self.skipTest('Pillow not installed')
+        self.KeyboardHud, self.focus_banner, self.key_labels = KeyboardHud, focus_banner, key_labels
+        self.kb = KeyboardTeleop(make_keyboard_sim(start_at_zero=False))
+
+    def test_caps_label_both_meanings_and_mirror(self):
+        self.assertEqual(self.key_labels('w'), ('前', '前倾'))
+        self.assertEqual(self.key_labels('q'), ('下', '左转'))
+        for left, right in zip('wsadeq', 'ikjlou'):
+            self.assertEqual(self.key_labels(left), self.key_labels(right))
+
+    def test_banner_states_and_wrong_window_priority(self):
+        self.assertIn('终端窗口', self.focus_banner(self.kb, 0.)[0])
+        self.kb.terminal_focus = True
+        self.assertIn('可以按键', self.focus_banner(self.kb, 0.)[0])
+        self.kb.terminal_focus = False
+        self.assertIn('不在前台', self.focus_banner(self.kb, 0.)[0])
+        self.kb.terminal_focus = True
+        self.kb.wrong_window_at = 10.
+        self.assertIn('仿真窗口', self.focus_banner(self.kb, 11.)[0])
+        self.assertIn('可以按键', self.focus_banner(self.kb, 14.)[0])
+
+    def test_render_scales_and_highlights_last_key(self):
+        hud = self.KeyboardHud()
+        self.kb.handle('W', 1.)
+        small, big = hud.render(self.kb, 1.1, 460), hud.render(self.kb, 1.1, 760)
+        self.assertEqual((small.width, big.width), (460, 760))
+        self.assertGreater(big.height, small.height)
+        stale = hud.render(self.kb, 5., 600)
+        fresh = hud.render(self.kb, 1.1, 600)
+        self.assertNotEqual(stale.tobytes(), fresh.tobytes())
+
 
 class SimTests(unittest.TestCase):
     def setUp(self):
