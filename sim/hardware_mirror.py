@@ -43,10 +43,13 @@ class MirrorState:
         self.mode = 'waiting'
         self.ended = False
         self.grippers = None
+        self.keyboard = None  # latest keyboard-teleop HUD state, if that entry point is driving
 
     def consume(self, row):
         kind = row.get('kind')
-        if kind == 'mirror_model':
+        if kind == 'keyboard_hud':
+            self.keyboard = row['state']
+        elif kind == 'mirror_model':
             self.metadata = row
             self.grippers = row.get('gripper_calibration')
         elif kind == 'sample':
@@ -159,7 +162,8 @@ class MirrorScene:
 
     def panel(self,state,now):
         age=state.feedback_age(now)
-        mode={'hold':'保持','vr':'遥操作','gravity':'重力拖动','disabled':'已失能','fault':'故障停止','ended':'控制已结束','enabling':'使能渐入'}.get(state.mode,state.mode)
+        mode={'hold':'保持','vr':'遥操作','gravity':'重力拖动','disabled':'已失能','fault':'故障停止','ended':'控制已结束','enabling':'使能渐入',
+              'moving_ready':'前往准备姿态','moving_zero':'回零位','moving_recover':'回工作区间'}.get(state.mode,state.mode)
         freshness='反馈实时' if 0<=age<=.5 else '反馈过期 · 画面冻结'
         title='离线示例 · ' if self.metadata_demo else '真机同步 · '
         lines=[title+mode, freshness,
@@ -198,12 +202,25 @@ def main():
         # Separate drawing data even inside this read-only process: native
         # resets cannot overwrite the latest received encoder snapshot.
         display=mujoco.MjData(scene.model)
-        with viewer.launch_passive(scene.model,display,show_left_ui=False,show_right_ui=False) as window:
+        hud=None;wrong_window=[None];keyboard_view=False
+        def stray_key(keycode):
+            # Read-only window: keys typed here never reach the controller.
+            wrong_window[0]=time.monotonic()
+        with viewer.launch_passive(scene.model,display,show_left_ui=False,show_right_ui=False,
+                                   key_callback=stray_key) as window:
             window.cam.lookat[:]=[.2,0,.4];window.cam.distance=1.7
             window.cam.azimuth=20;window.cam.elevation=-30
             while window.is_running():
                 start=time.monotonic()
                 for row in tail.read():state.consume(row)
+                if hud is None and state.keyboard is not None:
+                    from ir_openarm.keyboard_hud import KeyboardHud
+                    hud=KeyboardHud()
+                if hud is not None and not keyboard_view:
+                    # Same rear view as the keyboard simulation: W/I into the
+                    # screen, A/J to screen-left.
+                    window.cam.azimuth,window.cam.elevation,window.cam.distance=0,-40,1.5
+                    window.cam.lookat[:]=[.3,0,.4];keyboard_view=True
                 scene.update(state,start)
                 with window.lock():
                     mujoco.mj_copyData(display,scene.model,scene.actual)
@@ -212,8 +229,19 @@ def main():
                 if vp is not None and vp.width>100 and vp.height>100:
                     scale=min(1.,(vp.width-20)/panel.width,(vp.height-20)/panel.height)
                     if scale<1:panel=panel.resize((int(panel.width*scale),int(panel.height*scale)))
+                    images=[(mujoco.MjrRect(vp.left+vp.width-panel.width-10,vp.bottom+vp.height-panel.height-10,panel.width,panel.height),np.asarray(panel))]
+                    if hud is not None and state.keyboard is not None:
+                        keyboard=dict(state.keyboard)
+                        if wrong_window[0] is not None:
+                            keyboard['wrong_window_s']=max(keyboard.get('wrong_window_s') or wrong_window[0],wrong_window[0])
+                        width=min(760,max(460,int(vp.width*.30)),max(100,vp.width-panel.width-40))
+                        card=hud.render(keyboard,start,width)
+                        if card.height>vp.height-20:
+                            ratio=(vp.height-20)/card.height
+                            card=card.resize((max(1,round(card.width*ratio)),max(1,round(card.height*ratio))))
+                        images.append(hud.placed(vp,card))
                     window.set_texts((mujoco.mjtFont.mjFONT_NORMAL,mujoco.mjtGridPos.mjGRID_TOPRIGHT,'MIRROR',''))
-                    window.set_images([(mujoco.MjrRect(vp.left+vp.width-panel.width-10,vp.bottom+vp.height-panel.height-10,panel.width,panel.height),np.asarray(panel))])
+                    window.set_images(images)
                 window.sync()
                 time.sleep(max(0,1/30-(time.monotonic()-start)))
     finally:tail.close()

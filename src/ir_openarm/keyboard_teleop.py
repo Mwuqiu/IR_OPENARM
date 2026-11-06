@@ -15,7 +15,10 @@
       A 左倾 S 后仰 D 右倾         J 左倾 K 后仰 L 右倾
 
     回车 开始/恢复跟随   空格 立即保持（任何时候）   1/2/3 步长 细/中/粗
-    0 回准备姿态（仅保持时）   Esc / Ctrl+C 退出（真机即失能）
+    0 回准备姿态 / 9 回零位（仅保持时）   Esc / Ctrl+C 退出（真机即失能）
+
+真机标准流程（零位上电）：本地回车授权 → 0 回准备姿态（关节在软限位外时
+先自动慢速回区）→ 回车跟随 → 键盘操作 → 空格保持 → 9 回零位 → Esc 失能。
 
 设计要点：
 - Shift 是"按住才生效"的准模式，松开即回到平移，不需要记忆当前模式。
@@ -28,6 +31,7 @@
 """
 import math
 import os
+from pathlib import Path
 import select
 import sys
 import uuid
@@ -74,17 +78,38 @@ KEY_CARD = """\
  按住 Shift：同一键变旋转（上端/前端朝按键方向倾、转）
    Q 左转 W 前倾 E 右转           U 左转 I 前倾 O 右转
    A 左倾 S 后仰 D 右倾           J 左倾 K 后仰 L 右倾
- 回车 开始/恢复跟随  空格 立即保持  1/2/3 步长 细/中/粗  0 回准备姿态  Esc 退出
+ 回车 开始/恢复跟随  空格 立即保持  1/2/3 步长 细/中/粗  Esc 退出
+ 0 回准备姿态  9 回零位（0/9 仅在保持时有效）
  方向以机器人底座为准（站在机器人身后看）。请切换英文输入法并关闭 Caps Lock。"""
 
 
-def make_keyboard_sim(config_path=None, **kwargs):
-    """DualArmVR in the identity reference frame expected by KeyboardTeleop."""
-    from .paths import sim_dir
+def teleop_config_path():
+    """vr_config.json + teleop scene: repo sim/ when developing (live edits and
+    installed TCP calibration), else the copy shipped as package data."""
+    from .paths import data_path, sim_dir
+    base = sim_dir()
+    if base is not None and (base / 'vr_config.json').exists():
+        return base / 'vr_config.json'
+    return Path(str(data_path('sim', 'vr_config.json')))
+
+
+def make_keyboard_sim(config_path=None, from_zero=False, **kwargs):
+    """DualArmVR in the identity reference frame expected by KeyboardTeleop.
+
+    from_zero: start both arms at the joint zero pose, holding, so a simulation
+    rehearses the real power-on sequence (0 -> ready, Enter -> follow).
+    """
     overrides = dict(kwargs.pop('config_overrides', None) or {})
     overrides.update(reference_mode='fixed', reference_basis=IDENTITY_BASIS)
     kwargs.setdefault('task', 'teleop')
-    return DualArmVR(config_path or sim_dir() / 'vr_config.json', config_overrides=overrides, **kwargs)
+    sim = DualArmVR(config_path or teleop_config_path(), config_overrides=overrides, **kwargs)
+    if from_zero:
+        for a in sim.arms.values():
+            sim.data.qpos[a['q']] = 0.
+        mujoco.mj_forward(sim.model, sim.data)
+        sim.release()
+        sim.mode = 'hold'
+    return sim
 
 
 def parse_keys(data):
@@ -192,13 +217,16 @@ class KeyboardTeleop:
         self.last_pressed = (None, -math.inf)
         self.terminal_focus = None          # None=unknown (no focus reports yet)
         self.wrong_window_at = -math.inf    # last key that landed in the sim window
-        self.message = '按回车开始跟随。'
+        self.previous_mode = sim.mode
+        self.pending_request = None
+        self.message = ('按 0 回准备姿态，到位后按回车开始跟随。' if sim.mode == 'hold'
+                        else '按回车开始跟随。')
 
     # ---- operator input -------------------------------------------------
     def _action(self, name):
         self.sequence += 1
-        return {'session': self.session, 'action': name,
-                'request_id': f'{self.session}-{name}-{self.sequence}'}
+        self.pending_request = f'{self.session}-{name}-{self.sequence}'
+        return {'session': self.session, 'action': name, 'request_id': self.pending_request}
 
     def handle(self, key, now):
         """Apply one key; returns action packets to send before the pose packet."""
@@ -229,12 +257,13 @@ class KeyboardTeleop:
             t, r = STEPS[self.level]
             self.message = f'步长：{STEP_NAMES[self.level]}（{t*1000:g}mm / {math.degrees(r):g}°）'
             return []
-        if key == '0':
+        if key in ('0', '9'):
+            name = '准备姿态' if key == '0' else '零位'
             if self.following:
-                self.message = '回准备姿态前先按空格保持。'
+                self.message = f'回{name}前先按空格保持。'
                 return []
-            self.message = '请求回准备姿态…'
-            return [self._action('ready')]
+            self.message = f'请求回{name}…（空格可随时停下）'
+            return [self._action('ready' if key == '0' else 'zero')]
         if key in KEYMAP:
             return self._move(key, now)
         if key != 'quit':
@@ -307,9 +336,35 @@ class KeyboardTeleop:
                    and np.linalg.norm(rotation_vector(target_r @ actual_r.T)) < self.settle_rad)
         return settled
 
+    def _mode_changed(self, before, mode):
+        if not (before.startswith('moving_') and mode == 'hold'):
+            return
+        # Only trust last_action when it describes THIS transition: a failed
+        # transition is recorded under its own name, while e.g. a recovery
+        # leaves an older, unrelated action result in place.
+        name = before[len('moving_'):]
+        result = self.last_action() or {}
+        if result.get('action') == name and result.get('ok') is False:
+            self.message = result.get('message') or '姿态未到位，已保持。'
+        elif name == 'ready':
+            self.message = '已到准备姿态：按回车开始跟随。'
+        elif name == 'zero':
+            self.message = '已回零位：可按 Esc 退出（真机即失能）。'
+        elif name == 'recover':
+            self.message = '已回到工作区间，接着去准备姿态…'
+
     def packet(self, now):
         """The pose packet for this control cycle (send every cycle: heartbeat)."""
         mode = self.sim.mode
+        if self.pending_request is not None:
+            result = self.last_action() or {}
+            if result.get('id') == self.pending_request:
+                self.pending_request = None
+                if result.get('ok') is False:
+                    self.message = '未执行：' + (result.get('message') or '后端拒绝')
+        if mode != self.previous_mode:
+            self._mode_changed(self.previous_mode, mode)
+            self.previous_mode = mode
         if self.awaiting_vr is not None:
             if mode == 'vr':
                 self.awaiting_vr = None

@@ -19,3 +19,6 @@
 - `ir_openarm/keyboard_teleop.py`（库）+ `cli/keyboard_teleop.py`（入口 `ir-openarm-keyboard`，默认仿真，`--hardware` 真机）。按键→与 Quest 同格式位姿包（固定单位参考系），下游完全复用 VR 链路与真机整帧校验。
 - 键位：左 QWE/ASD、右 UIO/JKL 镜像；Shift=同键旋转（准模式）；回车跟随、空格保持、1/2/3 步长、0 回准备、Esc 退出。说明 docs/键盘遥操作_20261104.md。
 - 重新安装入口点：pip -e 因缺 setuptools/代理失败时用 `env -u http_proxy -u https_proxy uv pip install --python .venv/bin/python -e . --no-deps`。
+- v0.2.0：键盘遥操作打包。包内 `data/sim/` 带 teleop 场景/网格/vr_config 副本（`scripts/sync_package_data.py` 同步，测试查漂移），wheel 装在仓库外即可跑键盘仿真；仓库内仍优先 `sim/`。
+- 真机键盘流程：回车授权 → `0`（`ReadySequencer`：软限位外先 `probe_approach.start_recovery` 非阻塞回区，再自动 ready）→ 回车跟随 → 空格 → `9` 回零 → Esc。真机 HUD 经日志 `keyboard_hud` 事件由 `sim/hardware_mirror.py` 画在同步窗口左上角。
+- 打包：`env -u http_proxy -u https_proxy uv build` → dist/（gitignore）。

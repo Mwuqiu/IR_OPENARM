@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ir-openarm"
-version = "0.1.0"
+version = "0.2.0"
 description = "OpenArm dual-arm motor control: Damiao CAN bus layer, safety monitor, gravity/friction compensation, VR teleop bridge"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-sim = ["mujoco>=3.2"]
+sim = ["mujoco>=3.2", "Pillow>=10"]
 vr = ["mujoco>=3.2", "websockets>=12"]
 commissioning = ["Pillow>=10", "pyyaml>=6"]
 dev = ["scipy>=1.11"]

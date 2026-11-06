@@ -7,10 +7,10 @@ OpenArm 双臂（达妙 DM 电机，USB-CAN）控制工作区：核心库 + 命�
 ```bash
 cd /Users/wuqiu/IR_OpenArm
 python3.12 -m venv .venv
-env -u http_proxy -u https_proxy .venv/bin/pip install -e ".[sim,dev]"   # 本机代理变量损坏，需绕过
+env -u http_proxy -u https_proxy uv pip install --python .venv/bin/python -e ".[sim,dev]"   # 本机代理变量损坏，需绕过
 ```
 
-核心库只依赖 numpy + pyserial；`sim` extra（mujoco）用于仿真与重力模型，`vr`/`commissioning`/`dev` 按需。
+核心库只依赖 numpy + pyserial；`sim` extra（mujoco + Pillow）用于仿真、重力模型和窗口内面板，`vr`/`commissioning`/`dev` 按需。
 
 ## 结构
 
@@ -28,7 +28,7 @@ src/ir_openarm/        # 可安装核心包（纯 Python，不依赖 ROS）
   paths.py             # 统一资源定位（见下）
 sim/                   # MuJoCo 场景构建、WebXR、演示脚本
 config/                # 本机配置（robot.json、串口别名、标定）
-tests/                 # 443 个单元/集成测试
+tests/                 # 450+ 个单元/集成测试
 docs/                  # 调试与验收文档
 ```
 
@@ -57,13 +57,26 @@ ir-openarm-lab doctor --out DIR  # 实验室验收·依赖检查
 
 仿真/VR 入口不变：`sim/run_vr.sh`（仿真）、`sim/run_vr_real.sh`（真机桥，需本地确认）。
 
+## 键盘双臂遥操作
+
+用键盘代替 VR：左手 QWE/ASD 控制左臂，右手 UIO/JKL 控制右臂，按住 Shift 变旋转。仿真和真机共用同一张窗口内操作面板。
+
+```bash
+.venv/bin/mjpython -m ir_openarm.cli.keyboard_teleop --from-zero   # 仿真，演练上电流程
+IR_OPENARM_MIRROR_PYTHON=.venv/bin/mjpython ir-openarm-keyboard --hardware   # 真机
+```
+
+真机流程：回车授权 → `0` 回准备姿态（关节在软限位外时先自动慢速回区）→ 回车跟随 → 键盘操作 → 空格 → `9` 回零位 → Esc 失能。详见 [docs/键盘遥操作_20261104.md](docs/键盘遥操作_20261104.md)。
+
+打包：`env -u http_proxy -u https_proxy uv build`（wheel 含仿真场景，装好即可在仓库外跑键盘仿真）。改了 `sim/vr_config.json` 或场景后先运行 `scripts/sync_package_data.py`。
+
 ## 测试
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -t .
 ```
 
-433+ 测试。唯一既有失败：`test_readonly_observer_never_owns_or_controls_backend`（迁移前基线同样失败，observer 遥测多带 `webxr` 键，待修）。
+全部测试应通过（无已知失败）。
 
 ## 安全注意
 

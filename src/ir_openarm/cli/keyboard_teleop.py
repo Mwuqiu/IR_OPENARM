@@ -2,7 +2,9 @@
 """键盘双臂遥操作（替代 VR 输入）。默认仿真；--hardware 接真机双臂。
 
 真机流程与 vr_real 相同：只读预检 → 本地一次回车 + 3 秒倒计时 → 在当前位置渐入
-保持（不自动运动）→ 回车开始跟随。Esc / Ctrl+C 退出并确认双臂失能。
+保持（不自动运动）→ 0 回准备姿态（关节在软限位外时先自动慢速回区）→ 回车开始
+跟随 → 键盘操作 → 空格保持 → 9 回零位 → Esc 退出并确认双臂失能。
+仿真加 --from-zero 可从零位按同样的按键顺序演练。
 macOS 带窗口仿真请用：.venv/bin/mjpython -m ir_openarm.cli.keyboard_teleop
 """
 import argparse
@@ -63,14 +65,29 @@ def draw_targets(viewer, sim):
         scene.ngeom += 1
 
 
+def rear_camera(cam):
+    """View from behind the robot, matching the key directions:
+    W/I go into the screen (+X), A/J go screen-left (+Y)."""
+    cam.azimuth, cam.elevation, cam.distance = 0, -40, 1.5
+    cam.lookat[:] = [.3, 0, .4]
+
+
 def run_sim(args):
-    sim = make_keyboard_sim(start_at_zero=False)
+    from ..keyboard_hud import hud_state
+    sim = make_keyboard_sim(start_at_zero=False, from_zero=args.from_zero)
     sim.config['input_source'] = 'keyboard'
     teleop = KeyboardTeleop(sim)
+    hud = None
     if args.no_viewer:
         viewer_ctx = nullcontext(None)
     else:
         from mujoco import viewer as mjviewer
+        try:
+            from ..keyboard_hud import KeyboardHud
+            hud = KeyboardHud()
+        except ImportError:
+            print('未安装 Pillow：窗口内不显示操作说明（pip install Pillow）。')
+
         def wrong_window(keycode):
             # Keys typed into the MuJoCo window never drive the arms (no Shift
             # info, and they collide with the viewer's own shortcuts); flag it.
@@ -83,24 +100,16 @@ def run_sim(args):
                   '或加 --no-viewer 只看状态行。', flush=True)
             return 2
     from ..control_clock import PhysicsClock
-    hud = None
-    if not args.no_viewer:
-        try:
-            from ..keyboard_hud import KeyboardHud
-            hud = KeyboardHud()
-        except ImportError:
-            print('未安装 Pillow：窗口内不显示操作说明（pip install Pillow）。')
-    print('仅仿真：键盘控制双臂。窗口左上角是操作说明，青色小球=当前末端目标。保持终端窗口在前台接收按键。')
+    print('仅仿真：键盘控制双臂。窗口左上角是操作说明，青色小球=当前末端目标。按键请在本终端输入。')
+    if args.from_zero:
+        print('从零位开始（与真机上电一致）：先按 0 回准备姿态，到位后按回车开始跟随。')
     print(KEY_CARD, flush=True)
     status = StatusLine()
     clock = PhysicsClock(sim.model.opt.timestep)
     period = 1 / sim.config['control_hz']
     with TerminalKeys() as keys, viewer_ctx as viewer:
         if viewer is not None:
-            # View from behind the robot, matching the key directions:
-            # W/I go into the screen (+X), A/J go screen-left (+Y).
-            viewer.cam.azimuth, viewer.cam.elevation, viewer.cam.distance = 0, -40, 1.5
-            viewer.cam.lookat[:] = [.3, 0, .4]
+            rear_camera(viewer.cam)
             # Undo visualization toggles from stray keys typed into the window
             # (render flags such as wireframe are not exposed and cannot be).
             vis_flags = viewer.opt.flags.copy()
@@ -125,7 +134,7 @@ def run_sim(args):
                     viewer.opt.flags[:] = vis_flags
                     draw_targets(viewer, sim)
                 if hud is not None:
-                    hud.update(viewer, teleop, now)
+                    hud.update(viewer, hud_state(teleop, '仿真'), now)
                 viewer.sync()
             status.show(teleop.status_line())
             time.sleep(max(0., period - (time.monotonic() - now)))
@@ -134,11 +143,60 @@ def run_sim(args):
     return 0
 
 
+class ReadySequencer:
+    """Hardware '0': bounded recovery into the working interval, then ready.
+
+    Power-on zero can leave a joint a few degrees outside its soft limit (left
+    J4 sags below +2 deg), where the backend correctly rejects 'ready'. This
+    runs the same monotone-inward recovery as the probes first, non-blocking,
+    so Space (hold) still cancels it at any time.
+    """
+    def __init__(self, backend, teleop):
+        self.backend, self.teleop = backend, teleop
+        self.pending_ready = False
+
+    def filter(self, packets):
+        out = []
+        for p in packets:
+            action = p.get('action')
+            if action == 'hold':
+                self.pending_ready = False
+            ramped = time.monotonic() - (self.backend.enable_time or 0.) >= self.backend.config['ramp_s']
+            if action == 'ready' and self.backend.enabled and self.backend.transition is None and ramped:
+                from ..probe_approach import start_recovery
+                try:
+                    moves = start_recovery(self.backend)
+                except ValueError as exc:
+                    self.teleop.message = '未执行：' + str(exc)
+                    self.teleop.pending_request = None
+                    continue
+                if moves:
+                    self.pending_ready = True
+                    self.teleop.pending_request = None
+                    self.teleop.message = ('关节在软限位外：先慢速回到工作区间（'
+                                           + '、'.join(f'{"左" if s == "left" else "右"}J{j}' for s, j in moves)
+                                           + '），随后自动去准备姿态…')
+                    continue
+            out.append(p)
+        return out
+
+    def follow_up(self):
+        """After a finished recovery, the ready request to send next cycle."""
+        b = self.backend
+        if not self.pending_ready or b.transition is not None:
+            return []
+        self.pending_ready = False
+        if b.motion_inhibit or b.sim.mode != 'hold' or not b.enabled:
+            return []
+        return [self.teleop._action('ready')]
+
+
 def run_hardware(args):
     from serial.tools import list_ports
     from ..bus import OpenArmBus
     from ..drag_session import GravityDragSession
     from ..identification import settings
+    from ..keyboard_hud import hud_state
     from ..mirror_process import start_mirror
     from ..ports import resolve_dual_ports
     from ..vr_hardware import validate_config
@@ -169,12 +227,25 @@ def run_hardware(args):
         kinematics.config['input_source'] = 'keyboard'
         backend = tracking_backend(sessions, kinematics, c, log, tracking)
         backend.preflight()
-        mirror = start_mirror(backend, None, path, stack, args.no_mirror)
         teleop = KeyboardTeleop(backend.sim, last_action=lambda: backend.last_action)
+        teleop.message = '本地授权后在当前位置保持。渐入完成后按 0 回准备姿态。'
+        last_hud = None
+
+        def log_hud():
+            nonlocal last_hud
+            state = hud_state(teleop, '真机')
+            if state != last_hud:
+                log({'kind': 'keyboard_hud', 'monotonic_s': time.monotonic(), 'state': state})
+                last_hud = state
+        log_hud()  # before the mirror opens, so it starts with the keyboard panel
+        mirror = start_mirror(backend, None, path, stack, args.no_mirror)
         label = {'default': '默认保守档', 'smooth': '空载顺滑跟踪档（10/28 真机验证）',
                  'responsive': '快速响应候选档（仅仿真筛选，须现场空载验证）'}[args.tracking]
         print(f'真机双臂键盘遥操作；控制参数：{label}，{c["requested_hz"]:g}Hz。日志：{path}')
+        if mirror:
+            print('同步窗口：灰色模型=真机编码器实测姿态，青色骨架=已下发目标；左上角=键盘操作说明。')
         print(KEY_CARD)
+        sequencer = ReadySequencer(backend, teleop)
         try:
             if not args.authorized:
                 print('请托稳双臂。一次回车授权：3秒未使能倒计时后在当前位置渐入保持，不会自动运动。其他文字取消。',
@@ -189,8 +260,8 @@ def run_hardware(args):
             if not backend.enable(time.monotonic()):
                 print('使能已取消，双臂失能。')
                 return 1
-            print(f'已接管当前位置，{c["ramp_s"]:g}秒渐入中。渐入完成后按回车开始跟随；空格随时保持；Esc 退出并失能。',
-                  flush=True)
+            teleop.message = f'已接管当前位置，{c["ramp_s"]:g}秒渐入；完成后按 0 回准备姿态。'
+            print(teleop.message + '空格随时保持；Esc 退出并失能。按键请在本终端输入。', flush=True)
             period = 1 / c['requested_hz']
             with TerminalKeys() as keys:
                 while True:
@@ -198,6 +269,7 @@ def run_hardware(args):
                     packets, quit_ = collect(keys, teleop, tick)
                     if quit_:
                         break
+                    packets = sequencer.filter(packets) + sequencer.follow_up()
                     backend.cycle([(p, tick) for p in packets], now=tick)
                     if backend.fault:
                         status.newline()
@@ -208,6 +280,7 @@ def run_hardware(args):
                         status.newline()
                         print('双臂已失能。')
                         break
+                    log_hud()
                     if mirror:
                         mirror.check()
                     status.show(teleop.status_line())
@@ -232,6 +305,7 @@ def main():
     p.add_argument('--tracking', choices=('default', 'smooth', 'responsive'), default='smooth',
                    help='真机控制参数档：smooth=10/28 空载验证档（默认）；responsive=仅仿真筛选的快速候选')
     p.add_argument('--authorized', action='store_true', help='用户已明确授权免回车；保留3秒倒计时')
+    p.add_argument('--from-zero', action='store_true', help='仿真从零位、保持状态开始，演练真机上电流程')
     p.add_argument('--no-viewer', action='store_true', help='仿真不开窗口，仅状态行')
     p.add_argument('--no-mirror', action='store_true', help='真机不开只读同步窗口')
     args = p.parse_args()

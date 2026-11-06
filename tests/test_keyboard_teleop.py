@@ -86,11 +86,14 @@ class KeymapTests(unittest.TestCase):
 class HudTests(unittest.TestCase):
     def setUp(self):
         try:
-            from ir_openarm.keyboard_hud import KeyboardHud, focus_banner, key_labels
+            from ir_openarm.keyboard_hud import KeyboardHud, focus_banner, hud_state, key_labels
         except ImportError:
             self.skipTest('Pillow not installed')
-        self.KeyboardHud, self.focus_banner, self.key_labels = KeyboardHud, focus_banner, key_labels
+        self.KeyboardHud, self.focus_banner, self.hud_state, self.key_labels = KeyboardHud, focus_banner, hud_state, key_labels
         self.kb = KeyboardTeleop(make_keyboard_sim(start_at_zero=False))
+
+    def banner(self, now):
+        return self.focus_banner(self.hud_state(self.kb), now)[0]
 
     def test_caps_label_both_meanings_and_mirror(self):
         self.assertEqual(self.key_labels('w'), ('前', '前倾'))
@@ -99,25 +102,44 @@ class HudTests(unittest.TestCase):
             self.assertEqual(self.key_labels(left), self.key_labels(right))
 
     def test_banner_states_and_wrong_window_priority(self):
-        self.assertIn('终端窗口', self.focus_banner(self.kb, 0.)[0])
+        self.assertIn('终端窗口', self.banner(0.))
         self.kb.terminal_focus = True
-        self.assertIn('可以按键', self.focus_banner(self.kb, 0.)[0])
+        self.assertIn('可以按键', self.banner(0.))
         self.kb.terminal_focus = False
-        self.assertIn('不在前台', self.focus_banner(self.kb, 0.)[0])
+        self.assertIn('不在前台', self.banner(0.))
         self.kb.terminal_focus = True
         self.kb.wrong_window_at = 10.
-        self.assertIn('仿真窗口', self.focus_banner(self.kb, 11.)[0])
-        self.assertIn('可以按键', self.focus_banner(self.kb, 14.)[0])
+        self.assertIn('仿真窗口', self.banner(11.))
+        self.assertIn('可以按键', self.banner(14.))
+
+    def test_state_is_json_safe_for_the_hardware_mirror_log(self):
+        state = self.hud_state(self.kb, '真机')
+        self.assertEqual(json.loads(json.dumps(state, allow_nan=False)), state)
+        self.kb.handle('W', 1.)
+        self.assertEqual((self.hud_state(self.kb)['last_key'], self.hud_state(self.kb)['last_key_s']), ('W', 1.))
+
+    def test_hardware_mirror_keeps_latest_logged_keyboard_state(self):
+        import sys
+        sys.path.insert(0, str(ROOT / 'sim'))
+        from hardware_mirror import MirrorState
+        mirror = MirrorState()
+        self.assertIsNone(mirror.keyboard)
+        first = self.hud_state(self.kb, '真机')
+        self.kb.handle('3', 2.)
+        latest = json.loads(json.dumps(self.hud_state(self.kb, '真机')))
+        for state in (first, latest):
+            mirror.consume({'kind': 'keyboard_hud', 'monotonic_s': 0., 'state': state})
+        self.assertEqual(mirror.keyboard['level'], 3)
+        self.assertEqual(self.KeyboardHud().render(mirror.keyboard, 2.1, 600).width, 600)
 
     def test_render_scales_and_highlights_last_key(self):
         hud = self.KeyboardHud()
         self.kb.handle('W', 1.)
-        small, big = hud.render(self.kb, 1.1, 460), hud.render(self.kb, 1.1, 760)
+        state = self.hud_state(self.kb)
+        small, big = hud.render(state, 1.1, 460), hud.render(state, 1.1, 760)
         self.assertEqual((small.width, big.width), (460, 760))
         self.assertGreater(big.height, small.height)
-        stale = hud.render(self.kb, 5., 600)
-        fresh = hud.render(self.kb, 1.1, 600)
-        self.assertNotEqual(stale.tobytes(), fresh.tobytes())
+        self.assertNotEqual(hud.render(state, 5., 600).tobytes(), hud.render(state, 1.1, 600).tobytes())
 
 
 class SimTests(unittest.TestCase):
@@ -194,18 +216,166 @@ class SimTests(unittest.TestCase):
         self.assertEqual(self.kb.handle('0', self.d.t)[0]['action'], 'ready')
 
 
+class PowerOnFlowTests(unittest.TestCase):
+    """Simulation rehearsal of the real power-on sequence: zero -> 0 -> Enter -> 9."""
+    def test_from_zero_ready_follow_then_back_to_zero(self):
+        sim = make_keyboard_sim(start_at_zero=False, from_zero=True)
+        self.assertEqual(sim.mode, 'hold')
+        for a in sim.arms.values():
+            np.testing.assert_allclose(sim.data.qpos[a['q']], 0)
+        kb = KeyboardTeleop(sim)
+        self.assertIn('按 0', kb.message)
+        d = Driver(sim, kb)
+        d.run(5, {0: '0'})
+        self.assertEqual(sim.mode, 'moving_ready')
+        for _ in range(30):
+            if sim.mode == 'hold':
+                break
+            d.run(60)
+        self.assertEqual(sim.mode, 'hold')
+        self.assertIn('准备姿态', kb.message)
+        for a in sim.arms.values():
+            np.testing.assert_allclose(sim.data.qpos[a['q']], a['home'], atol=.03)
+        d.run(30, {0: 'enter'})
+        self.assertTrue(all(sim.arms[s]['engaged'] for s in SIDES))
+        self.assertEqual(kb.handle('9', d.t), [])          # zero only from hold
+        self.assertIn('空格', kb.message)
+        d.run(10, {0: 'space', 5: '9'})
+        self.assertEqual(sim.mode, 'moving_zero')
+
+    def test_backend_rejection_reason_reaches_the_operator(self):
+        sim = make_keyboard_sim(start_at_zero=False, from_zero=True)
+        result = {}
+        kb = KeyboardTeleop(sim, last_action=lambda: result)
+        packet = kb.handle('0', 0.)[0]
+        result.update(id=packet['request_id'], ok=False, message='请先保持并等待手臂停稳')
+        kb.packet(.1)
+        self.assertEqual(kb.message, '未执行：请先保持并等待手臂停稳')
+
+
+class PackageDataTests(unittest.TestCase):
+    def test_packaged_teleop_assets_match_repo_and_load(self):
+        import subprocess, sys
+        check = subprocess.run([sys.executable, str(ROOT / 'scripts/sync_package_data.py'), '--check'],
+                               capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0,
+                         'package data drifted from sim/; run scripts/sync_package_data.py\n' + check.stdout)
+        from ir_openarm.paths import data_path
+        packaged = Path(str(data_path('sim', 'vr_config.json')))
+        sim = make_keyboard_sim(config_path=packaged)
+        self.assertEqual(sim.model_path.parent, packaged.parent)
+
+    def test_falls_back_to_package_data_outside_repo(self):
+        from ir_openarm import keyboard_teleop
+        with patch('ir_openarm.paths.sim_dir', return_value=None):
+            path = keyboard_teleop.teleop_config_path()
+        self.assertIn('data', path.parts)
+        self.assertTrue(path.exists())
+
+
+class FollowingBus:
+    """SyntheticBus whose joints move to every commanded position."""
+    @staticmethod
+    def make():
+        from tests.test_identification import SyntheticBus
+
+        class Bus(SyntheticBus):
+            def control_mit(self, i, kp, kd, q, dq=0., tau=0.):
+                super().control_mit(i, kp, kd, q, dq=dq, tau=tau)
+                if i in self.positions:
+                    self.positions[i] = q
+        return Bus()
+
+
 class HardwareTests(unittest.TestCase):
-    def test_fake_dual_can_cycle_follows_keyboard_and_disables(self):
+    def backend(self, bus_factory=None, left_j4=None):
         from tests.test_identification import SyntheticBus
         from ir_openarm.cli.gravity_drag import GravityDragSession
         from ir_openarm.identification import settings
         from ir_openarm.vr_hardware import DualHardwareVR
         sessions = {}
         for side in SIDES:
-            bus = SyntheticBus(); bus.positions[2] = -.5 if side == 'left' else .5; bus.positions[7] = .09
+            bus = (bus_factory or SyntheticBus)()
+            bus.positions[2] = -.5 if side == 'left' else .5; bus.positions[7] = .09
+            if side == 'left' and left_j4 is not None:
+                bus.positions[4] = left_j4
             sessions[side] = GravityDragSession(bus, settings(ROOT / f'config/gravity_drag_{side}.json'))
         b = DualHardwareVR(sessions, make_keyboard_sim(start_at_zero=False),
                            json.loads((ROOT / 'config/vr_hardware.json').read_text()), lambda row: None)
+        return b, sessions
+
+    def test_zero_key_recovers_out_of_range_joint_then_goes_ready_then_follows(self):
+        from ir_openarm.cli.keyboard_teleop import ReadySequencer
+        clock = [1000.]
+        with patch('time.monotonic', lambda: clock[0]), patch('ir_openarm.controller.time.sleep'):
+            b, sessions = self.backend(FollowingBus.make, left_j4=-.05)   # sagged below the J4 soft limit
+            b.preflight(); b.authorize(); b.enable(clock[0])
+            kb = KeyboardTeleop(b.sim, last_action=lambda: b.last_action)
+            seq = ReadySequencer(b, kb)
+            modes = []
+
+            def cycle(keys=()):
+                clock[0] += 1 / 30
+                b.last_tick = clock[0] - 1 / 30
+                packets = []
+                for k in keys:
+                    packets += kb.handle(k, clock[0])
+                packets.append(kb.packet(clock[0]))
+                packets = seq.filter(packets) + seq.follow_up()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    b.cycle([(p, clock[0]) for p in packets], now=clock[0])
+                self.assertIsNone(b.fault)
+                if not modes or modes[-1] != b.sim.mode:
+                    modes.append(b.sim.mode)
+            cycle(['0'])                                  # during ramp-in: rejected by the backend
+            cycle()
+            self.assertIn('渐入', kb.message)
+            for _ in range(int(b.config['ramp_s'] * 30) + 5):
+                cycle()
+            cycle(['0'])
+            self.assertEqual(b.sim.mode, 'moving_recover')
+            for _ in range(60 * 30):
+                cycle()
+                if b.sim.mode == 'hold' and 'moving_ready' in modes:
+                    break
+            cycle()                                       # teleop observes the change on its next packet
+            self.assertEqual(modes[-4:], ['moving_recover', 'hold', 'moving_ready', 'hold'])
+            self.assertIsNone(b.motion_inhibit)
+            self.assertEqual(kb.message, '已到准备姿态：按回车开始跟随。')
+            for side, a in b.sim.arms.items():
+                np.testing.assert_allclose([b.frames[side][i]['q_rad'] for i in range(1, 8)], a['home'], atol=.02)
+            cycle(['enter'])
+            for _ in range(4):
+                cycle()
+            self.assertEqual(b.sim.mode, 'vr')
+            self.assertTrue(all(b.sim.arms[s]['engaged'] for s in SIDES))
+            self.assertTrue(b.disable('test exit'))
+
+    def test_space_cancels_pending_recovery(self):
+        from ir_openarm.cli.keyboard_teleop import ReadySequencer
+        clock = [1000.]
+        with patch('time.monotonic', lambda: clock[0]), patch('ir_openarm.controller.time.sleep'):
+            b, _ = self.backend(FollowingBus.make, left_j4=-.05)
+            b.preflight(); b.authorize(); b.enable(clock[0])
+            clock[0] += b.config['ramp_s'] + 1
+            kb = KeyboardTeleop(b.sim, last_action=lambda: b.last_action)
+            seq = ReadySequencer(b, kb)
+            self.assertEqual(seq.filter(kb.handle('0', clock[0])), [])
+            self.assertTrue(seq.pending_ready)
+            self.assertEqual(b.sim.mode, 'moving_recover')
+            out = seq.filter(kb.handle('space', clock[0]))
+            self.assertEqual(out[0]['action'], 'hold')
+            self.assertFalse(seq.pending_ready)
+            b.last_tick = clock[0] - 1 / 30
+            with contextlib.redirect_stdout(io.StringIO()):
+                b.cycle([(p, clock[0]) for p in out], now=clock[0])
+            self.assertEqual(b.sim.mode, 'hold')
+            self.assertIsNone(b.transition)
+            self.assertEqual(seq.follow_up(), [])
+            b.disable('test exit')
+
+    def test_fake_dual_can_cycle_follows_keyboard_and_disables(self):
+        b, sessions = self.backend()
         b.preflight(); b.authorize()
         with patch('ir_openarm.controller.time.sleep'):
             b.enable(time.monotonic())

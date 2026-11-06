@@ -152,29 +152,31 @@ def run_approach(backend, case, plan, clearance, shutdown, record, mirror=None, 
     raise RuntimeError('operator stopped approach')
 
 
-def run_recovery(backend, plan, shutdown, mirror=None):
-    """Execute the bounded return via the same transition envelope used by
-    ready/zero: commands may never travel further out than the start pose.
+def start_recovery(backend):
+    """Arm a bounded return into the working interval from live feedback.
 
-    Targets are recomputed from live feedback after enable: the pre-enable
-    plan is for the operator prompt, not for controlling the motion.
+    Uses the same transition envelope as ready/zero (commands may never
+    travel further out than the start pose). Non-blocking: the caller keeps
+    cycling the backend, and a 'hold' action cancels it like any transition.
+    Returns the list of (side, joint) moved, or [] when already inside.
+    Raises ValueError when an excursion is too large to be a routine sag.
     """
-    start=time.monotonic()
     before={s:np.array([backend.frames[s][i]['q_rad'] for i in IDS]) for s in SIDES}
     after={};moves=[]
     for s in SIDES:
         lo,hi=backend.sim.arms[s]['limits'].T
         excursion=np.maximum(lo-before[s],before[s]-hi)
         if np.any(excursion>RECOVERY_MAX_RAD):
-            raise RuntimeError(f'{s}: out-of-range excursion grew past '
-                               f'{math.degrees(RECOVERY_MAX_RAD):.0f}° during enable')
+            j=int(np.argmax(excursion))
+            raise ValueError(f'{s} J{j+1} 在工作区间外 {math.degrees(excursion[j]):.1f}°'
+                             f'（> {math.degrees(RECOVERY_MAX_RAD):.0f}°），请先失能后用手扶回')
         clamped=np.clip(before[s],lo+_inset(lo,hi),hi-_inset(lo,hi))
         after[s]=clamped
         for j in range(7):
             if clamped[j]!=before[s][j]:moves.append((s,j+1))
     if not moves:
         backend.event('recovery_skipped',reason='already inside working interval')
-        return
+        return []
     delta=float(max(np.max(np.abs(after[s]-before[s])) for s in SIDES))
     duration=max(4.,1.875*delta/RECOVERY_SPEED_RAD_S,
                  math.sqrt(5.774*delta/RECOVERY_ACCEL_RAD_S2),(60*delta/2.)**(1/3))
@@ -184,6 +186,20 @@ def run_recovery(backend, plan, shutdown, mirror=None):
     backend.sim.mode='moving_recover'
     backend.position_ramp=now
     backend.event('recovery_start',moves=moves,duration_s=duration)
+    return moves
+
+
+def run_recovery(backend, plan, shutdown, mirror=None):
+    """Blocking wrapper around start_recovery for the scripted probe flow.
+
+    Targets are recomputed from live feedback after enable: the pre-enable
+    plan is for the operator prompt, not for controlling the motion.
+    """
+    start=time.monotonic()
+    try:moves=start_recovery(backend)
+    except ValueError as exc:raise RuntimeError(str(exc)) from exc
+    if not moves:
+        return
     period=1/backend.config['requested_hz']
     while backend.transition is not None:
         now=time.monotonic()
