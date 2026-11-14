@@ -10,8 +10,15 @@ from ir_openarm.vr_core import DualArmVR, rotation_step, rotation_vector
 J7_RANGE = (math.radians(-2.2), math.radians(12.5))   # measured left J7 working interval
 
 
+FLANGE = {s: {'position_m': [0, 0, 0], 'quaternion_xyzw': [0, 0, 0, 1], 'calibrated': False}
+          for s in ('left', 'right')}
+
+
 def setup(j7_target=.6):
-    sim = DualArmVR(task='teleop')
+    # Control point pinned at the flange: these cases exercise the solver's
+    # wrist-saturation logic, whose geometry is defined with J7 on the tool
+    # axis (a pinch-centre offset couples J7 into position as well).
+    sim = DualArmVR(task='teleop', config_overrides={'tcp_frames': FLANGE})
     a = sim.arms['left']
     a['limits'][6] = J7_RANGE
     probe = mujoco.MjData(sim.model)
@@ -62,6 +69,15 @@ class PriorityIKTests(unittest.TestCase):
         self.assertGreater(sim.status()['left']['orientation_limited_deg'], 30)
         self.assertLess(np.linalg.norm(sim.tcp('left')[0] - target[0]), .002)
         self.assertLessEqual(a['command'][6], J7_RANGE[1])
+
+    def test_default_control_point_is_the_model_pinch_centre(self):
+        for task in ('teleop', 'pick-place'):
+            sim = DualArmVR(task=task)
+            for side in ('left', 'right'):
+                site = sim.data.site_xpos[sim.model.site(f'task_{side}_grasp').id]
+                np.testing.assert_allclose(sim.tcp(side)[0], site, atol=1e-9)
+        explicit = DualArmVR(task='teleop', config_overrides={'tcp_frames': FLANGE})
+        np.testing.assert_allclose(explicit.arms['left']['tcp_offset'], 0)
 
     def test_position_unreachable_still_holds(self):
         sim, a, _ = setup()

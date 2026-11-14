@@ -26,7 +26,10 @@ class PickPlaceTests(unittest.TestCase):
         a = sim.arms['left']
         sim.step(500)
         rotation = sim.tcp('left')[1].copy()
-        offset = np.array([-.00143, 0, -.146])
+        # tcp() is now the pinch centre itself (default control point), so the
+        # grasp point is the IK target directly; only re-add any offset the
+        # model site has beyond the configured tool point (none by default).
+        offset = np.array([-.00143, 0, -.146]) - a['tcp_offset']
         cube = sim.data.xpos[sim.task.cube].copy()
 
         def move(grasp_point, seconds=2.5):

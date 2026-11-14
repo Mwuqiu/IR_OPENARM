@@ -113,7 +113,16 @@ class DualArmVR:
                                    target=None, error_m=0.0, error_rad=0.0)
             self.arms[side]['ik_seed'] = initial.copy()
             tool = self.config.get('tcp_frames', {}).get(side, {})
-            offset, orientation = pose({'position': tool.get('position_m', [0, 0, 0]),
+            position = tool.get('position_m')
+            if position is None:
+                # Default control point = model pinch centre between the two
+                # fingers (site task_<side>_grasp, child of ee_base_link), not
+                # the flange. An explicit position_m (e.g. installed by the
+                # TCP pivot calibration) always takes precedence.
+                sid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, f'task_{side}_grasp')
+                position = (self.model.site_pos[sid].tolist()
+                            if sid >= 0 and self.model.site_bodyid[sid] == self.arms[side]['tcp'] else [0, 0, 0])
+            offset, orientation = pose({'position': position,
                                        'quaternion': tool.get('quaternion_xyzw', [0, 0, 0, 1])})
             if np.linalg.norm(offset) > .5:
                 raise ValueError('TCP offset exceeds 0.5m')

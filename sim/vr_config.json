@@ -49,11 +49,6 @@
   ],
   "tcp_frames": {
     "left": {
-      "position_m": [
-        0,
-        0,
-        0
-      ],
       "quaternion_xyzw": [
         0,
         0,
@@ -63,11 +58,6 @@
       "calibrated": false
     },
     "right": {
-      "position_m": [
-        0,
-        0,
-        0
-      ],
       "quaternion_xyzw": [
         0,
         0,

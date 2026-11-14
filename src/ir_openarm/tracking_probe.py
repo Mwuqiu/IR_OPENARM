@@ -53,7 +53,13 @@ def probe_baseline():
 
 def make_sim(config_profile=None):
     c = config_profile or profile()
+    # Probe metrics, plans and recorded evidence are defined at the flange
+    # (ee_base_link); pin it so the VR default control point (pinch centre)
+    # does not silently change existing cases and evidence.
+    flange = {s: {'position_m': [0, 0, 0], 'quaternion_xyzw': [0, 0, 0, 1], 'calibrated': False}
+              for s in SIDES}
     sim = DualArmVR(sim_dir()/'vr_config.json', config_overrides={
+        'tcp_frames': flange,
         'reference_mode': 'fixed', 'reference_basis': [[0, 0, -1], [-1, 0, 0], [0, 1, 0]],
         'kp': c['kp'], 'kd': c['kd'], 'control_hz': c['requested_hz'],
         'max_joint_speed_rad_s': c['target_speed_rad_s'],
