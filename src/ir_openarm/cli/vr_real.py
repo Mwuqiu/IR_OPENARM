@@ -150,6 +150,9 @@ def main():
         pairing_file.write_text(bridge.pairing_token)
         pairing_file.chmod(0o600)
         bridge.status(telemetry())
+        # quest_webxr lives in the repo's sim/ (adb + DevTools helper, not
+        # library code); make it importable when running as python -m.
+        if str(_sim_dir()) not in sys.path:sys.path.insert(0,str(_sim_dir()))
         from quest_webxr import QuestWebXR
         bridge.input_starter=QuestWebXR(args.port,bridge.pairing_code,args.quest_serial).start
         bridge.start()
