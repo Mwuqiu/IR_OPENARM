@@ -129,7 +129,7 @@ function renderStatus(){
  $('#connection').textContent=isFresh?'● 已连接':connected?'反馈超时':'未连接';$('#connection').classList.toggle('online',isFresh);
  $('#scene-label').textContent=hardware()?'双臂真机 / 实测关节反馈':telemetry.scene==='pick-place'?'任务二 / 桌面取放':'任务一 / 双臂遥操作 · 空场景';
  $('#backend-label').textContent=isFresh?(hardware()?'真机已连接 · J1–J7':'仅仿真 · 真机未接入'):'等待后端确认';
- $('#backend-note').textContent=hardware()?('控制本后端连接的双臂真机；'+(c.gripper_enabled?'双夹爪已使能：扣哪侧扳机，哪侧打开；松开闭合，无需按住握把键。':'夹爪保持失能。')+'重力拖动限位只警告；VR/姿态运动检查范围。网页失能会停止两侧电机输出，手臂会失去支撑。回零不会重设编码器。'):'重力补偿保留阻尼、不锁位置。失能移除仿真主动支撑。回零不会重设编码器。';
+ $('#backend-note').textContent=hardware()?('控制本后端连接的双臂真机；'+(telemetry.lift?.configured?'升降：按住任一手柄 B/Y 上升、A/X 下降，松开即停并保持；':'')+(c.gripper_enabled?'双夹爪已使能：扣哪侧扳机，哪侧打开；松开闭合，无需按住握把键。':'夹爪保持失能。')+'重力拖动限位只警告；VR/姿态运动检查范围。网页失能会停止两侧电机输出，手臂会失去支撑。回零不会重设编码器。'):'重力补偿保留阻尼、不锁位置。失能移除仿真主动支撑。回零不会重设编码器。';
  const realVideo=hardware()&&telemetry.cameras?.backend==='real'&&telemetry.cameras?.configured;
  const option=viewMode.querySelector('option[value="simulation"]'),blocked=hardware()&&!realVideo;
  const label=realVideo?'真实三相机 · 沉浸 VR':'仿真三屏 · 沉浸 VR';
@@ -167,6 +167,7 @@ function renderStatus(){
  else if(hardware()&&c.mode==='vr')message=['left','right'].flatMap(s=>[telemetry[s]?.tracking_pause?.message,telemetry[s]?.orientation_limited_deg!=null?`姿态受限：腕部到限位，位置继续跟随（姿态偏差 ${telemetry[s].orientation_limited_deg}°）`:null,telemetry.grippers?.[s]?.pause?.message].filter(Boolean).map(m=>(s==='left'?'左侧：':'右侧：')+m)).join('；')||calibrationText();
  else if(c.mode==='vr')message='VR 遥操作已就绪：按住手柄内侧握把键，对应臂跟随；松开保持。';
  else if(telemetry.task)message='桌面取放任务已就绪。方块稳定落入篮内后显示成功；此场景禁止回零。';
+ if(hardware()&&c.enabled&&telemetry.lift?.configured&&['up','down','stalled'].includes(telemetry.lift.state))message+=' · '+telemetry.lift.message;
  if(hardware()&&c.enabled&&c.effort_warnings?.length)message+=' · 软件力矩限幅/反馈超预算，继续输出：'+c.effort_warnings.map(w=>(w.side==='left'?'左':'右')+'J'+w.motor+' '+w.duration_s.toFixed(1)+'秒').join('，')+'。请观察是否打滑或下移；可手动保持或失能。';
  $('#status').textContent=message;$('#status').classList.toggle('error',isFresh&&(!!c.fault||!!c.motion_inhibit||c.last_action?.ok===false));
  $('#motion-state').textContent=telemetry.task?`取放状态 / ${telemetry.task.state}`:isFresh?`关节峰值速度　左 ${telemetry.left?.max_speed_deg_s||0}°/s　右 ${telemetry.right?.max_speed_deg_s||0}°/s`:'等待仿真画面';
@@ -277,7 +278,9 @@ function onFrame(t,frame){
   if(hit){cursors.push(hit);if(trigger>.6&&!lastTrigger[hand]){captured.add(hand);const action=P.buttonAt(hit.u,hit.v);if(action)sendAction(action);}}
   if(P.captureInput(captured.has(hand),hit,trigger,grip,trigger>.6&&!lastTrigger[hand]))captured.add(hand);else captured.delete(hand);
   const block=captured.has(hand);lastTrigger[hand]=trigger>.6;
-  const p=frame.getPose(src.gripSpace,space);if(p&&!p.emulatedPosition)controllers[hand]={...poseOf(p),grip:!block&&grip,trigger:block?0:trigger,...(hardware()?{physicalGrip:grip,physicalTrigger:trigger,trigger_valid:!block}:{})};
+  const p=frame.getPose(src.gripSpace,space);if(p&&!p.emulatedPosition)controllers[hand]={...poseOf(p),grip:!block&&grip,trigger:block?0:trigger,...(hardware()?{physicalGrip:grip,physicalTrigger:trigger,trigger_valid:!block,
+   // Lift is hold-to-move on the backend: B/Y (buttons[5]) up, A/X (buttons[4]) down.
+   face_buttons:{lower:!block&&!!src.gamepad.buttons[4]?.pressed,upper:!block&&!!src.gamepad.buttons[5]?.pressed}}:{})};
   if(!continuous()&&!block)resetPressed=resetPressed||!!src.gamepad.buttons[4]?.pressed;
  }
  if(resetPressed&&!lastResetButton)resetTask();lastResetButton=resetPressed;

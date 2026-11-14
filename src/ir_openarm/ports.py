@@ -42,3 +42,19 @@ def resolve_dual_ports(config, ports):
     if result['left']['device'] == result['right']['device']:
         raise ValueError('左右臂指向同一串口，拒绝连接')
     return result
+
+
+def resolve_identity_port(name, identity, ports, taken=()):
+    """One adapter by USB identity (vid/pid/location, serial if given); refuse
+    ambiguity and refuse a port already owned by another device (e.g. an arm)."""
+    keys = [k for k in ('vid', 'pid', 'serial_number', 'location') if identity.get(k) is not None]
+    if not {'vid', 'pid', 'location'} <= set(keys):
+        raise ValueError(f'{name}: USB标识不完整，需包含 vid/pid/location')
+    matches = [p for p in ports if all(getattr(p, k, None) == identity[k] for k in keys)]
+    if len(matches) != 1:
+        seen = '；'.join(f'{p.device} location={getattr(p, "location", None)}' for p in ports if getattr(p, 'vid', None))
+        raise ValueError(f'{name}: USB身份匹配到{len(matches)}个设备，未打开串口。当前 USB 串口：{seen or "无"}')
+    p = matches[0]
+    if p.device in taken:
+        raise ValueError(f'{name}: {p.device} 已被其他设备占用（例如机械臂），拒绝连接')
+    return {'device': p.device, **{k: getattr(p, k, None) for k in ('vid', 'pid', 'serial_number', 'location')}}

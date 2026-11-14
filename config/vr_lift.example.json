@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "_note": "升降平台（DM4310 ID1，独立 USB-CAN）。复制为 config/vr_lift.json 并填写 usb_identity：`python -m serial.tools.list_ports -v` 查看升降适配器的 location（2026-11-04 时节点为 /dev/cu.usbmodem4）。三个适配器序列号可能相同，必须靠 location 区分；插拔或换 USB 口后重新核对。settings 可省略，缺省即下列已验证/保守值。",
+  "usb_identity": {
+    "vid": 11912,
+    "pid": 17923,
+    "serial_number": null,
+    "location": "REPLACE_WITH_LIFT_ADAPTER_LOCATION"
+  },
+  "settings": {
+    "up_speed_deg_s": 67.5,
+    "down_speed_deg_s": 30.0,
+    "accel_rad_s2": 0.6,
+    "hold_kp": 3.0
+  }
+}

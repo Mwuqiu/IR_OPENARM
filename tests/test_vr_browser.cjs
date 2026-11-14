@@ -239,45 +239,32 @@ console.log('Simulation connection failures never request hardware pairing codes
  now+=300;update();assert.equal(evaluate('hardwareCalibration.stage'),'interrupted');
  console.log('Hardware VR acknowledgement, live UI, grip gating, panel release and no-frame watchdog passed');
 }
-// Preview controls never arm from a button already held on entry/recovery.
+// Hardware lift: face buttons stream as held state (B/Y up, A/X down), never as actions.
 {
- const {context,element,socket}=make('', '?input=1');
- socket.onmessage({data:JSON.stringify({control:{backend:'simulation',mode:'preview',enabled:true,allowed_actions:['hold','preview_execute','calibrate_neutral','calibrate_finish','preview_mode']},input:{interaction_mode:'preview_execute',calibration:{aligned:true,stage:'aligned'}},preview:{validation:{accepted:true}}})});
- const evaluate=code=>vm.runInContext(code,context);
- assert.equal(element('#preview-controls').hidden,false);
- assert.equal(evaluate("previewButtonAction('right',[{},{},{},{},{pressed:true},{pressed:false}],true)"),null);
- assert.equal(evaluate("previewButtonAction('right',[{},{},{},{},{pressed:false},{pressed:false}],true)"),null);
- assert.equal(evaluate("previewButtonAction('right',[{},{},{},{},{pressed:true},{pressed:false}],true)"),'preview_execute');
- assert.equal(evaluate("previewButtonAction('right',[{},{},{},{},{pressed:true},{pressed:false}],true)"),null);
- evaluate("previewButtonAction('right',[],false)");
- assert.equal(evaluate("previewButtonAction('right',[{},{},{},{},{pressed:true}],true)"),null);
- evaluate(`
- delete previewButtons.left;delete previewButtons.right;
+ const {context,socket}=make('', '?input=1');
+ socket.onmessage({data:JSON.stringify({control:{backend:'hardware',mode:'hold',enabled:true,local_authorized:true,allowed_actions:['hold','vr','disable']},lift:{configured:true,state:'hold',message:''}})});
+ vm.runInContext(`
  globalThis.testButtons=[{value:0},{pressed:false},{},{},{pressed:false},{pressed:false}];
  globalThis.testPose={transform:{position:{x:.2,y:1.2,z:-.4},orientation:{x:0,y:0,z:0,w:1}}};
  session={requestAnimationFrame(){},visibilityState:'visible',inputSources:[{handedness:'right',gripSpace:{},gamepad:{buttons:testButtons}}]};
  gl={bindFramebuffer(){},clearColor(){},clear(){}};layer={framebuffer:{}};
  globalThis.testFrame={getViewerPose(){return testPose;},getPose(){return testPose;}};
- onFrame(100,testFrame);testButtons[4].pressed=true;onFrame(120,testFrame);
- `);
- assert.equal(socket.sent.at(-1).action,'preview_execute');
- assert(socket.sent.at(-2).controllers,'current pose must precede A action');
- const count=socket.sent.filter(p=>p.action==='preview_execute').length;
- evaluate('onFrame(140,testFrame)');
- assert.equal(socket.sent.filter(p=>p.action==='preview_execute').length,count);
- evaluate('testButtons[5].pressed=true;onFrame(160,testFrame)');
- assert.equal(socket.sent.at(-1).action,'hold','B works while an execute acknowledgement is pending');
- socket.onmessage({data:JSON.stringify({control:{backend:'hardware',mode:'hold',allowed_actions:['hold']},input:{interaction_mode:'preview_execute'}})});
- assert.equal(element('#preview-controls').hidden,true);
- assert.equal(evaluate("previewButtonAction('right',[{},{},{},{},{pressed:true}],true)"),null);
- console.log('Preview A/B edge handling, held-entry lockout, pose-before-execute and hardware separation passed');
+ onFrame(100,testFrame);testButtons[5].pressed=true;onFrame(120,testFrame);
+ `,context);
+ const poses=()=>socket.sent.filter(p=>p.controllers);
+ assert.deepEqual(poses().at(-1).controllers.right.face_buttons,{lower:false,upper:true});
+ vm.runInContext('testButtons[5].pressed=false;testButtons[4].pressed=true;onFrame(140,testFrame)',context);
+ assert.deepEqual(poses().at(-1).controllers.right.face_buttons,{lower:true,upper:false});
+ vm.runInContext('testButtons[4].pressed=false;onFrame(160,testFrame)',context);
+ assert.deepEqual(poses().at(-1).controllers.right.face_buttons,{lower:false,upper:false});
+ assert.equal(socket.sent.filter(p=>p.action&&p.action!=='status').length,0);
+ console.log('Hardware lift face buttons stream as held state with B/Y up and A/X down');
 }
 // Continuous mode never dispatches A/B/X/Y, including after startup calibration.
 {
  const {context,element,socket}=make('', '?input=1');
  socket.onmessage({data:JSON.stringify({control:{backend:'simulation',mode:'vr',enabled:true,allowed_actions:['vr','hold','input_pause']},input:{interaction_mode:'continuous',source:'webxr',calibration:{aligned:true,stage:'aligned'}},continuous:{arms:{}}})});
  assert.equal(element('#heading-calibration').hidden,true);
- assert.equal(element('#preview-controls').hidden,true);
  assert.match(element('#operation-help').textContent,/A\/B\/X\/Y 无动作/);
  vm.runInContext(`
  globalThis.testButtons=[{value:0},{pressed:false},{},{},{pressed:false},{pressed:false}];

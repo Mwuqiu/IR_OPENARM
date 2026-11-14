@@ -38,10 +38,11 @@ def main():
     p.add_argument('--reuse-pairing',action='store_true',help='沿用本机上次配对链接；仍需本地回车授权')
     p.add_argument('--quest-serial',help='USB Quest 的 adb 序号；默认使用唯一连接设备')
     p.add_argument('--grippers',type=Path,help='启用已分别示教的双夹爪，传入teach_vr_grippers.py生成的文件')
+    p.add_argument('--lift',type=Path,help='启用升降平台（DM4310 ID1，独立 USB-CAN），传入升降配置；见 config/vr_lift.example.json')
     p.add_argument('--cameras',type=Path,help='三个真实相机的显式采集配置；断流时VR保持')
     p.add_argument('--no-mirror',action='store_true',help='不打开真机反馈/已下发目标的只读仿真窗口')
     args=p.parse_args()
-    for key in ('config','grippers','cameras'):
+    for key in ('config','grippers','cameras','lift'):
         value=getattr(args,key)
         if value is not None:setattr(args,key,value.resolve())
     c=validate_config(json.loads(args.config.read_text()))
@@ -61,6 +62,14 @@ def main():
             identity=c['grippers']['arms'][side]['usb_identity']
             if any(identity.get(k)!=ports[side].get(k) for k in ('vid','pid','serial_number','location')):
                 raise ValueError(f'{side}: 夹爪示教USB身份不匹配')
+    lift_config=lift_port=None
+    if args.lift:
+        from ir_openarm.vr_lift import validate_lift_config
+        from ..ports import resolve_identity_port
+        raw=json.loads(args.lift.read_text())
+        lift_config=validate_lift_config(raw)
+        lift_port=resolve_identity_port('升降',raw['usb_identity'],list(list_ports.comports()),
+                                        taken={ports[s]['device'] for s in ('left','right')})
     stamp=datetime.now(ZoneInfo('Asia/Taipei')).strftime('%Y%m%d_%H%M%S_%f')
     path=logs_dir()/'vr_real'/f'{stamp}_dual_vr.jsonl'
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -68,6 +77,7 @@ def main():
         def log(row):
             out.write(json.dumps(row,ensure_ascii=False,allow_nan=False)+'\n');out.flush()
         log({'kind':'meta','backend':'hardware','inspect_only':args.inspect,'ports':ports,
+            'lift':{'port':lift_port,'settings':lift_config} if args.lift else None,
             'config':c,'tracking_profile':tracking,'arm_config':configs,'input_source':'webxr','files':fingerprint([Path(__file__),
                 _PKG/'vr_tracking_profile.py',_PKG/'compensated_hardware.py',
                 _PKG/'bounded_compensation.py',_PKG/'velocity_feedforward.py',
@@ -88,6 +98,11 @@ def main():
             status_poll_interval_s=tracking['status_poll_interval_s'] if tracking else .002)),configs[side]) for side in ('left','right')}
         kinematics=DualArmVR(_sim_dir()/'vr_config.json',task='teleop',start_at_zero=False)
         backend=tracking_backend(sessions,kinematics,c,log,tracking) if tracking else DualHardwareVR(sessions,kinematics,c,log)
+        if args.lift:
+            from ir_openarm.vr_lift import VRLift
+            lift_bus=stack.enter_context(OpenArmBus(lift_port['device'],timeout=.08,retries=2,
+                type_overrides={1:'DM4310'}))
+            backend.lift=VRLift(lift_bus,lift_config)
         backend.preflight()
         from ir_openarm.mirror_process import model_metadata
         backend.event('mirror_model',**model_metadata(kinematics,c.get('grippers')))
@@ -145,6 +160,9 @@ def main():
             label='快速响应候选档（仅仿真验证）' if args.responsive_tracking else '空载顺滑跟踪档'
             print(f'控制参数：{label}，{c["requested_hz"]:g}Hz，高阻尼＋平滑力矩补偿；关节目标速度上限约{math.degrees(c["target_speed_rad_s"]):.1f}°/秒。',flush=True)
         print('J1–J7双臂真机；'+('包含双夹爪ID8。' if args.grippers else '夹爪ID8不使能。')+('已配置真实三相机，断流触发VR保持。' if cameras else '透视操作；未配置机器人相机。'),flush=True)
+        if args.lift:
+            print(f'升降平台：{lift_port["device"]}。按住任一手柄 B/Y 上升、A/X 下降，松开即停并保持高度；'
+                  '姿态过渡/重力拖动/断流时不动。无行程限位，请目视；失能或故障时升降会缓慢下滑。',flush=True)
         print(('本轮已获免回车启动授权。' if args.authorized else '请同时托稳双臂。一次回车确认，')+
               '3秒倒计时后在当前位置渐入保持；不会自动前往准备姿态。',flush=True)
         print('Ctrl+C取消；运行中本地回车退出并双臂失能。',flush=True)

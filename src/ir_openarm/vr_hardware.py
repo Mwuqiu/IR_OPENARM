@@ -80,6 +80,9 @@ class DualHardwareVR:
         self.sessions,self.sim,self.config=sessions,kinematics,config
         self.log=log or (lambda row:None)
         self.grippers=VRGrippers(sessions,config['grippers']) if config.get('grippers') else None
+        # Optional VRLift on its own bus; attach before preflight (see vr_lift.py).
+        self.lift=None
+        self.lift_row=None
         self.authorized=False
         self.fault=None
         self.motion_inhibit=None
@@ -140,6 +143,7 @@ class DualHardwareVR:
                 raise RuntimeError(f'{side}: {exc}') from exc
         if self.grippers:
             for side in SIDES:self.grippers.read_side(side,expected)
+        if self.lift:self.lift.read(expected)
         self.synchronize(frames)
         return frames
 
@@ -147,6 +151,7 @@ class DualHardwareVR:
         frames={side:self.sessions[side].preflight() for side in SIDES}
         self.synchronize(frames)
         if self.grippers:self.grippers.preflight()
+        if self.lift:self.lift.preflight()
         self.sim.release()
         self.disable_confirmed=True
         self.event('preflight',frames=frames)
@@ -175,6 +180,14 @@ class DualHardwareVR:
             for i in (*IDS,8) if self.grippers else IDS:
                 try:self.sessions[side].bus.disable(i)
                 except Exception as exc:errors.append(f'{side} J{i}: {exc}')
+        lift_confirmed=True
+        if self.lift:
+            self.lift.disabled()
+            try:self.lift.bus.disable(self.lift.id)
+            except Exception as exc:errors.append(f'lift: {exc}')
+            try:self.lift.read(0,validate_motion=False)  # it may be sliding: state only
+            except Exception as exc:
+                errors.append(f'lift readback: {exc}');lift_confirmed=False
         disabled={}
         for side in SIDES:
             s=self.sessions[side]
@@ -184,7 +197,7 @@ class DualHardwareVR:
                 disabled[side]=frame
                 s.state=s.safety.set_state(ArmState.DISABLED)
             except Exception as exc:errors.append(f'{side} readback: {exc}')
-        self.disable_confirmed=len(disabled)==2
+        self.disable_confirmed=len(disabled)==2 and lift_confirmed
         self.last_disable_errors=errors
         if self.disable_confirmed:self.synchronize(disabled)
         # Latch the original cause; post-stop/coasting readback failures are
@@ -213,6 +226,15 @@ class DualHardwareVR:
                     bus.enable(8)
                     if interrupt():raise HardwareStop('stop during gripper enable')
                     bus.control_mit(8,0.,self.grippers.settings['kd'],self.grippers.rows[side]['angle_rad'])
+            if self.lift:
+                # Last, and straight into a hold at the freshly read position:
+                # the lift backdrives (slides down) whenever it has no command.
+                if interrupt():raise HardwareStop('stop during lift enable')
+                self.lift.bus.enable(self.lift.id)
+                self.lift.read(1,validate_motion=False)
+                self.lift.capture()
+                i,kp,kd,q,dq,tau=self.lift.prepare(time.monotonic(),1/self.config['requested_hz'],False)[0]
+                self.lift.bus.control_mit(i,kp,kd,q,dq=dq,tau=tau)
             if interrupt():raise HardwareStop('stop during enable')
             self.read(1)
         except HardwareStop:
@@ -425,6 +447,7 @@ class DualHardwareVR:
             for p,received in packets:
                 if interrupt():raise HardwareStop('web disable')
                 if p is None:
+                    if self.lift:self.lift.set_request(None,received)
                     self.connection_lost();continue
                 if now-received>self.config['input_timeout_s']:
                     if isinstance(p,dict) and 'action' not in p and not fresh_pose:
@@ -453,6 +476,9 @@ class DualHardwareVR:
                         read_done=time.monotonic()
                         break
                 elif self.enabled:
+                    if self.lift:
+                        from .vr_lift import lift_command
+                        self.lift.set_request(lift_command(p),received)
                     old_session=self.sim.session
                     before={side:(a['engaged'],a['origin']) for side,a in self.sim.arms.items()}
                     try:
@@ -520,6 +546,13 @@ class DualHardwareVR:
                 if self.grippers:
                     cmd,row=self.grippers.prepare(side,self.sim.mode,self.sim.arms[side],dt,self.ramp(now,self.enable_time))
                     pending[side].append(cmd);rows[side]['8']=row
+            lift_cmd=None
+            if self.lift:
+                # Moves only in plain hold/vr; during pose transitions, gravity
+                # drag or a motion lock it decelerates and holds its height.
+                allowed=(self.sim.mode in ('hold','vr') and self.transition is None
+                         and not self.motion_inhibit)
+                lift_cmd,self.lift_row=self.lift.prepare(now,dt,allowed)
             if time.monotonic()-now>self.config['max_cycle_s']:raise RuntimeError('hardware frame validation deadline missed')
             validate_done=time.monotonic()
             # Interrupt also checked between CAN writes, with only this thread
@@ -533,6 +566,12 @@ class DualHardwareVR:
                         i,kp,kd,q,tau=cmd;dq=0.
                     else:i,kp,kd,q,dq,tau=cmd
                     self.sessions[side].bus.control_mit(i,kp,kd,q,dq=dq,tau=tau)
+            if lift_cmd is not None:
+                if interrupt():raise HardwareStop('web disable')
+                if time.monotonic()-now>self.config['max_cycle_s']:
+                    raise RuntimeError('hardware command deadline missed')
+                i,kp,kd,q,dq,tau=lift_cmd
+                self.lift.bus.control_mit(i,kp,kd,q,dq=dq,tau=tau)
             self.previous={side:a['command'].copy() for side,a in self.sim.arms.items()}
             self.last_rows=rows
             end=time.monotonic()
@@ -558,7 +597,7 @@ class DualHardwareVR:
                 'enable_handoff_ms':round(enable_handoff_ms,2),
                 'pose_age_ms':round((now-self.sim.last_receive)*1000,2) if math.isfinite(self.sim.last_receive) else None}
             self.event('sample',mode=self.sim.mode,arms=rows,cycle_s=end-now,timing=self.timing,
-                effort_warnings=self.effort_warnings,
+                effort_warnings=self.effort_warnings,lift=self.lift_row,
                 tracking=self.sim.trace(),
                 teleop={side:{'engaged':a['engaged'],'tcp_error_m':a['error_m'],'rotation_error_rad':a['error_rad']} for side,a in self.sim.arms.items()})
         except HardwareStop:
@@ -579,6 +618,7 @@ class DualHardwareVR:
         result['startup']={'active':self.transition is not None,
             'remaining_s':round(max(0.,self.transition['start']+self.transition['duration']-time.monotonic()),1) if self.transition else 0.}
         result['grippers']=self.grippers.status(self.enabled) if self.grippers else {'calibrated':False}
+        result['lift']=self.lift.status(self.enabled) if self.lift else {'configured':False}
         result['timing']=self.timing
         result['scene']='real-teleop'
         return result
