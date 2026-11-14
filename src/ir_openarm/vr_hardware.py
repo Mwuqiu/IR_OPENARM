@@ -83,6 +83,9 @@ class DualHardwareVR:
         # Optional VRLift on its own bus; attach before preflight (see vr_lift.py).
         self.lift=None
         self.lift_row=None
+        # False when the start pose is physically constrained (e.g. arms resting
+        # on the chassis): the unmodelled ready/zero paths are not offered.
+        self.pose_moves=True
         self.authorized=False
         self.fault=None
         self.motion_inhibit=None
@@ -267,7 +270,7 @@ class DualHardwareVR:
             return ['status','disable','hold','stop','gravity'] if self.enabled else ['status','disable']
         if not self.enabled:return ['status','disable','enable']
         out=['status','disable','hold','stop']
-        if self.transition is None:out+=['gravity','vr','ready','zero']
+        if self.transition is None:out+=['gravity','vr']+(['ready','zero'] if self.pose_moves else [])
         return out
 
     def action(self,action,request_id=None,now=None):

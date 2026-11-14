@@ -38,6 +38,7 @@ def main():
     p.add_argument('--reuse-pairing',action='store_true',help='沿用本机上次配对链接；仍需本地回车授权')
     p.add_argument('--quest-serial',help='USB Quest 的 adb 序号；默认使用唯一连接设备')
     p.add_argument('--grippers',type=Path,help='启用已分别示教的双夹爪，传入teach_vr_grippers.py生成的文件')
+    p.add_argument('--no-pose-moves',action='store_true',help='禁用网页“准备姿态/回零”：起始姿态受物理约束（如双臂靠在底盘上）时使用')
     p.add_argument('--lift',type=Path,help='启用升降平台（DM4310 ID1，独立 USB-CAN），传入升降配置；见 config/vr_lift.example.json')
     p.add_argument('--cameras',type=Path,help='三个真实相机的显式采集配置；断流时VR保持')
     p.add_argument('--no-mirror',action='store_true',help='不打开真机反馈/已下发目标的只读仿真窗口')
@@ -103,6 +104,7 @@ def main():
             lift_bus=stack.enter_context(OpenArmBus(lift_port['device'],timeout=.08,retries=2,
                 type_overrides={1:'DM4310'}))
             backend.lift=VRLift(lift_bus,lift_config)
+        backend.pose_moves=not args.no_pose_moves
         backend.preflight()
         from ir_openarm.mirror_process import model_metadata
         backend.event('mirror_model',**model_metadata(kinematics,c.get('grippers')))

@@ -18,8 +18,10 @@ class QuestWebXR:
         self.port=port;self.pairing_code=pairing_code;self.serial=serial;self.debug_port=debug_port
 
     async def adb(self,*args):
-        binary=shutil.which('adb') or '/Applications/Meta Quest Developer Hub.app/Contents/Resources/bin/adb'
-        if not Path(binary).is_file():raise RuntimeError('找不到 adb，请先连接 Quest USB 调试。')
+        # The Developer Hub app was renamed (Quest -> VR); accept either bundle.
+        candidates=[shutil.which('adb')]+[f'/Applications/Meta {n} Developer Hub.app/Contents/Resources/bin/adb' for n in ('VR','Quest')]
+        binary=next((c for c in candidates if c and Path(c).is_file()),None)
+        if binary is None:raise RuntimeError('找不到 adb，请先连接 Quest USB 调试。')
         cmd=[binary]+(['-s',self.serial] if self.serial else [])+list(args)
         proc=await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
         try:out,err=await asyncio.wait_for(proc.communicate(),8)

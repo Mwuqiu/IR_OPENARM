@@ -45,6 +45,15 @@ class HardwareTests(unittest.TestCase):
         self.assertEqual(b.disable_confirmed,confirmed)
         for s in b.sessions.values():self.assertFalse(s.bus.enabled)
 
+    def test_pose_moves_can_be_withheld_for_a_constrained_start(self):
+        b=self.enabled();self.assertIn('ready',b.allowed_actions())
+        b.pose_moves=False
+        self.assertEqual({'ready','zero'}&set(b.allowed_actions()),set())
+        self.assertIn('vr',b.allowed_actions())
+        b.action('ready')
+        self.assertFalse(b.last_action['ok']);self.assertIsNone(b.transition);self.assertEqual(b.sim.mode,'hold')
+        b.disable('test')
+
     def test_no_enable_without_local_authorization(self):
         b=self.create();self.cycle(b,[{'session':'t','action':'enable'}])
         self.assertFalse(b.last_action['ok']);self.assertFalse(b.enabled)
