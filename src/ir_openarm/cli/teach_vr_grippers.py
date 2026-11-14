@@ -50,9 +50,35 @@ def teach(buses,ports,input_fn=input):
     return validate_calibration(result)
 
 
+REBIND_TOLERANCE_RAD=.05
+
+
+def rebind(buses,ports,old):
+    """Keep taught endpoints, move them to the current USB identities.
+
+    Valid only after the arms were re-identified by motor replies (the
+    dual_arm_ports.json rebind): each side's disabled ID8 reading must lie
+    within its own taught interval, otherwise the gripper was re-zeroed or
+    swapped and must be re-taught."""
+    old=validate_calibration(old)
+    require_disabled(buses)
+    result=json.loads(json.dumps(old))
+    for side in ('left','right'):
+        arm=result['arms'][side]
+        evidence=capture_endpoint(buses,side)
+        lo,hi=sorted((arm['open_rad'],arm['closed_rad']))
+        if not lo-REBIND_TOLERANCE_RAD<=evidence['angle_rad']<=hi+REBIND_TOLERANCE_RAD:
+            raise RuntimeError(f'{side} ID8 读数 {evidence["angle_rad"]:.3f} rad 不在示教区间 [{lo:.3f}, {hi:.3f}] 内；请重新示教')
+        arm.setdefault('evidence',{})['rebind']={'previous_usb_identity':arm['usb_identity'],'reading':evidence,
+            'timestamp':datetime.now(ZoneInfo('Asia/Taipei')).isoformat()}
+        arm['usb_identity']={k:ports[side][k] for k in ('vid','pid','serial_number','location')}
+    return validate_calibration(result)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--out',type=Path,default=config_dir()/'vr_grippers_taught.json')
+    p.add_argument('--rebind',type=Path,help='不重新示教：把该标定的端点绑定到当前 USB 位置（要求各侧 ID8 读数在其示教区间内）')
     args=p.parse_args()
     if args.out.exists():raise ValueError(f'文件已存在，保留旧标定；请用--out指定新文件：{args.out}')
     ports=resolve_dual_ports(json.loads((config_dir()/'dual_arm_ports.json').read_text()),list(list_ports.comports()))
@@ -65,7 +91,7 @@ def main():
                 if not row.get('connected') or motor not in bus.known:raise RuntimeError(f'{side} ID{motor} inspect failed')
             bus.verify_model_limits(8)
             if int(bus.read_param(8,DM_variable.CTRL_MODE) or 0)!=1:raise RuntimeError(f'{side} ID8 requires MIT mode')
-        calibration=teach(buses,ports)
+        calibration=rebind(buses,ports,json.loads(args.rebind.read_text())) if args.rebind else teach(buses,ports)
     args.out.parent.mkdir(parents=True,exist_ok=True)
     with args.out.open('x') as output:json.dump(calibration,output,indent=2,ensure_ascii=False,allow_nan=False)
     print(f'左右夹爪示教已保存：{args.out.resolve()}。全程未使能/失能/设零/发送运动目标。',flush=True)

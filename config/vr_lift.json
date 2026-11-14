@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "_note": "2026-11-14 重接后实测：升降 DM4310 ID1 在 location 0-1.1.2。插拔或换口后重新核对。",
+  "usb_identity": {
+    "vid": 11912,
+    "pid": 17923,
+    "serial_number": null,
+    "location": "0-1.1.2"
+  },
+  "settings": {
+    "up_speed_deg_s": 67.5,
+    "down_speed_deg_s": 30.0,
+    "accel_rad_s2": 0.6,
+    "hold_kp": 3.0
+  }
+}

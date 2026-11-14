@@ -10,7 +10,7 @@ from tests import test_vr_hardware as hw
 from tests.test_vr_sim import packet
 from ir_openarm.vr_gripper import VRGrippers, validate_calibration
 from ir_openarm.vr_hardware import coalesce_inputs
-from ir_openarm.cli.teach_vr_grippers import teach
+from ir_openarm.cli.teach_vr_grippers import rebind, teach
 from ir_openarm.vr_core import rotation_step, rotation_vector
 
 
@@ -83,6 +83,21 @@ class GripperTests(unittest.TestCase):
         ports = {side: row['usb_identity'] for side, row in calibration()['arms'].items()}
         with self.assertRaisesRegex(RuntimeError, '仍在运动'):
             teach(buses, ports, lambda: '')
+
+    def test_rebind_keeps_endpoints_moves_usb_identity_and_checks_readings(self):
+        b = self.create()
+        buses = {side: s.bus for side, s in b.sessions.items()}
+        ports = {side: {'vid': 1, 'pid': 2, 'serial_number': 'same', 'location': 'new-' + side} for side in buses}
+        old = calibration()
+        new = rebind(buses, ports, old)
+        for side in ('left', 'right'):
+            self.assertEqual(new['arms'][side]['usb_identity']['location'], 'new-' + side)
+            self.assertEqual(new['arms'][side]['open_rad'], old['arms'][side]['open_rad'])
+            self.assertEqual(new['arms'][side]['evidence']['rebind']['previous_usb_identity']['location'], side)
+        self.assertTrue(all(not s.bus.commands and not s.bus.enabled for s in b.sessions.values()))
+        buses['right'].positions[8] = 1.2              # outside the right taught interval [0, .5]
+        with self.assertRaisesRegex(RuntimeError, '重新示教'):
+            rebind(buses, ports, old)
 
     def test_trigger_must_release_then_opens_in_each_taught_direction(self):
         g = self.create().grippers
