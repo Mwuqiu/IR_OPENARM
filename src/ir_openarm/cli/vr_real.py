@@ -105,6 +105,7 @@ def main():
                 type_overrides={1:'DM4310'}))
             backend.lift=VRLift(lift_bus,lift_config)
         backend.pose_moves=not args.no_pose_moves
+        backend.gravity_fallback=True  # position-guard trips fall back to gravity drag, not disable
         backend.preflight()
         from ir_openarm.mirror_process import model_metadata
         backend.event('mirror_model',**model_metadata(kinematics,c.get('grippers')))

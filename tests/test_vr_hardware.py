@@ -45,6 +45,38 @@ class HardwareTests(unittest.TestCase):
         self.assertEqual(b.disable_confirmed,confirmed)
         for s in b.sessions.values():self.assertFalse(s.bus.enabled)
 
+    def test_position_fault_falls_back_to_gravity_when_enabled(self):
+        b=self.enabled();b.gravity_fallback=True
+        commands={s:len(sess.bus.commands) for s,sess in b.sessions.items()}
+        for s in b.sessions.values():s.bus.positions[4]+=.3   # measured pose far from the held command
+        self.cycle(b)
+        self.assertTrue(b.enabled);self.assertIsNone(b.fault)
+        self.assertEqual(b.sim.mode,'gravity')
+        self.assertIn('tracking error',b.soft_fault)
+        self.assertEqual(b.motion_inhibit['reason'],'position_fault')
+        self.assertTrue(any(e['kind']=='gravity_fallback' for e in b.events))
+        for side,s in b.sessions.items():
+            sent=s.bus.commands[commands[side]:]
+            self.assertEqual(len(sent),7)                        # one gravity frame, same cycle
+            self.assertTrue(all(args[1]==0. for args,kw in sent))  # Kp exactly zero
+        self.assertNotIn('vr',b.allowed_actions());self.assertIn('gravity',b.allowed_actions())
+        self.assertEqual(b.status()['control']['soft_fault'],b.soft_fault)
+        self.cycle(b)                                            # keeps dragging, no new fault
+        self.assertTrue(b.enabled);self.assertEqual(b.sim.mode,'gravity')
+        b.disable('test')
+
+    def test_position_fault_still_disables_without_fallback(self):
+        b=self.enabled()
+        for s in b.sessions.values():s.bus.positions[4]+=.3
+        self.cycle(b)
+        self.assert_disabled(b);self.assertIn('tracking error',b.fault)
+
+    def test_feedback_loss_disables_even_with_gravity_fallback(self):
+        b=self.enabled();b.gravity_fallback=True
+        b.sessions['right'].bus.offline=7
+        self.cycle(b)
+        self.assertFalse(b.enabled);self.assertIn('J7',b.fault);self.assertIsNone(b.soft_fault)
+
     def test_pose_moves_can_be_withheld_for_a_constrained_start(self):
         b=self.enabled();self.assertIn('ready',b.allowed_actions())
         b.pose_moves=False

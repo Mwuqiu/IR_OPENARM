@@ -23,6 +23,15 @@ class HardwareStop(RuntimeError):
     pass
 
 
+class PositionFault(RuntimeError):
+    """A position-mode guard (tracking error, command jump, overspeed in
+    position mode, IK/command validity) with every motor still reporting
+    fresh, valid feedback. The torque channel itself is healthy, so the
+    backend can drop position stiffness and fall back to gravity drag
+    instead of disabling. Bus, feedback, state and deadline faults are
+    plain RuntimeError and still disable."""
+
+
 def validate_config(c):
     for key in ('pause_outside_workspace',):
         if key in c and type(c[key]) is not bool:raise ValueError(f'invalid {key}')
@@ -86,6 +95,10 @@ class DualHardwareVR:
         # False when the start pose is physically constrained (e.g. arms resting
         # on the chassis): the unmodelled ready/zero paths are not offered.
         self.pose_moves=True
+        # True: a PositionFault switches to gravity drag (soft fault) instead
+        # of disabling. Feedback/bus/state/deadline faults always disable.
+        self.gravity_fallback=False
+        self.soft_fault=None
         self.authorized=False
         self.fault=None
         self.motion_inhibit=None
@@ -317,6 +330,47 @@ class DualHardwareVR:
             self.last_action={'id':request_id,'action':action,'ok':False,'message':str(exc)}
         self.event('action',result=self.last_action)
 
+    def soften(self,reason,now):
+        """Position fault -> gravity drag on both arms, in this same cycle.
+
+        Only when enabled and not already in gravity; the pending (rejected)
+        position frame was never written. Returns False when the gravity
+        frame itself cannot be built or sent -- the caller then disables.
+        The latched motion_inhibit keeps position modes locked until a local
+        restart; gravity, hold-free drag and disable remain available.
+        """
+        if not (self.gravity_fallback and self.enabled and self.sim.mode!='gravity'):
+            return False
+        try:
+            self.reset_targets()
+            self.sim.mode='gravity'
+            self.motion_inhibit={'reason':'position_fault','action':'gravity_fallback','message':
+                f'位置保护触发（{reason}）：已切换为重力补偿，双臂仍有支撑但不锁位置；'
+                '位置模式已锁定，需本地重启入口。'}
+            self.soft_fault=reason
+            for side in SIDES:
+                s=self.sessions[side]
+                pending,_=s.prepare_frame(self.frames[side],s.config['gravity_scale']*self.ramp(now,self.enable_time))
+                for cmd in pending:
+                    if self.interrupt():raise HardwareStop('web disable')
+                    i,kp,kd,q,tau=cmd
+                    s.bus.control_mit(i,kp,kd,q,dq=0.,tau=tau)
+            if self.lift:
+                # The lift has no gravity drag (not self-locking): it keeps
+                # an active hold, which the next cycle continues.
+                i,kp,kd,q,dq,tau=self.lift.prepare(now,1/self.config['requested_hz'],False)[0]
+                self.lift.bus.control_mit(i,kp,kd,q,dq=dq,tau=tau)
+        except HardwareStop:
+            self.disable('web disable')
+            return True
+        except Exception as exc:
+            self.event('gravity_fallback_failed',reason=reason,error=f'{type(exc).__name__}: {exc}')
+            return False
+        self.last_action={'id':None,'action':'gravity','ok':False,'message':self.motion_inhibit['message']}
+        self.event('gravity_fallback',cause=reason,message=self.motion_inhibit['message'])
+        print(self.motion_inhibit['message'],flush=True)
+        return True
+
     def connection_lost(self,reason='connection lost'):
         if self.enabled:
             self.action('hold')
@@ -360,13 +414,13 @@ class DualHardwareVR:
             if abs(motor_q)>12.5 or abs(v)>self.config['target_speed_rad_s']+1e-9:
                 raise RuntimeError(f'{side} J{i}: motor field/target velocity outside bounds')
             if abs(q-self.previous[side][i-1])>max(.001,self.config['target_speed_rad_s']*dt*1.05):
-                raise RuntimeError(f'{side} J{i}: command jump')
+                raise PositionFault(f'{side} J{i}: command jump')
             if abs(q-row['q_rad'])>self.config['tracking_error_rad']:
-                raise RuntimeError(f'{side} J{i}: tracking error')
+                raise PositionFault(f'{side} J{i}: tracking error')
             speed_limit=self.config['actual_speed_limit_rad_s']
             if side in self.speed_pauses:speed_limit=self.config.get('hard_actual_speed_limit_rad_s',speed_limit)
             if abs(row['dq_rad_s'])>speed_limit:
-                raise RuntimeError(f'{side} J{i}: actual speed exceeded in position mode')
+                raise PositionFault(f'{side} J{i}: actual speed exceeded in position mode')
             kp=float(self.config['kp'][i-1])*stiffness
             kd=float(self.config['kd'][i-1])
             # Blend when switching out of gravity drag; no instantaneous
@@ -387,14 +441,14 @@ class DualHardwareVR:
         soft=self.config['actual_speed_limit_rad_s'];hard=self.config['hard_actual_speed_limit_rad_s']
         for side,a in self.sim.arms.items():
             speed=max(abs(r['dq_rad_s']) for r in self.frames[side].values())
-            if speed>hard:raise RuntimeError(f'{side}: hard actual speed exceeded')
+            if speed>hard:raise PositionFault(f'{side}: hard actual speed exceeded')
             entry=self.speed_pauses.get(side)
             if speed>soft:
                 if entry is None:
                     entry={'started':now,'stable_since':None};self.speed_pauses[side]=entry
                     self.event('tracking_paused',side=side,reason='speed',actual_speed_rad_s=speed)
                 entry['stable_since']=None
-                if now-entry['started']>.5:raise RuntimeError(f'{side}: persistent actual overspeed')
+                if now-entry['started']>.5:raise PositionFault(f'{side}: persistent actual overspeed')
             elif entry is not None:
                 if speed<soft*.6:
                     if entry['stable_since'] is None:entry['stable_since']=now
@@ -410,7 +464,7 @@ class DualHardwareVR:
     def reject_invalid_vr_commands(self):
         if self.sim.mode!='vr':return
         for side,a in self.sim.arms.items():
-            if not np.isfinite(a['command']).all():raise RuntimeError(f'{side}: non-finite VR command')
+            if not np.isfinite(a['command']).all():raise PositionFault(f'{side}: non-finite VR command')
             s=self.sessions[side]
             if any(not min(s.model[i].lower_rad+s.safety.limit_margin_rad,self.previous[side][i-1])-1e-10
                    <=a['command'][i-1]<=max(s.model[i].upper_rad-s.safety.limit_margin_rad,self.previous[side][i-1])+1e-10 for i in IDS):
@@ -605,6 +659,9 @@ class DualHardwareVR:
                 teleop={side:{'engaged':a['engaged'],'tcp_error_m':a['error_m'],'rotation_error_rad':a['error_rad']} for side,a in self.sim.arms.items()})
         except HardwareStop:
             self.disable('web disable')
+        except PositionFault as exc:
+            if not self.soften(f'{exc}',now):
+                self.disable(f'{type(exc).__name__}: {exc}',fault=True)
         except BaseException as exc:
             self.disable(f'{type(exc).__name__}: {exc}',fault=True)
             if isinstance(exc,(KeyboardInterrupt,SystemExit)):raise
@@ -613,7 +670,7 @@ class DualHardwareVR:
         result=self.sim.status()
         result['control']={'backend':'hardware','mode':self.sim.mode,'enabled':self.enabled,
             'gravity_enabled':self.enabled,'allowed_actions':self.allowed_actions(),
-            'last_action':self.last_action,'fault':self.fault,'local_authorized':self.authorized,
+            'last_action':self.last_action,'fault':self.fault,'soft_fault':self.soft_fault,'local_authorized':self.authorized,
             'motion_inhibit':self.motion_inhibit,
             'disabled_confirmed':self.disable_confirmed,'gripper_enabled':bool(self.grippers) and self.enabled}
         result['control']['disable_errors']=list(self.last_disable_errors)
