@@ -22,3 +22,13 @@
 - v0.2.0：键盘遥操作打包。包内 `data/sim/` 带 teleop 场景/网格/vr_config 副本（`scripts/sync_package_data.py` 同步，测试查漂移），wheel 装在仓库外即可跑键盘仿真；仓库内仍优先 `sim/`。
 - 真机键盘流程：回车授权 → `0`（`ReadySequencer`：软限位外先 `probe_approach.start_recovery` 非阻塞回区，再自动 ready）→ 回车跟随 → 空格 → `9` 回零 → Esc。真机 HUD 经日志 `keyboard_hud` 事件由 `sim/hardware_mirror.py` 画在同步窗口左上角。
 - 打包：`env -u http_proxy -u https_proxy uv build` → dist/（gitignore）。
+
+## VR 逻辑审视（2026-11-14，参考 OPC Z1 会话；报告原文曾在 /private/tmp/opc_vr_lessons.md）
+- 真机 VR 日志审计（~/Documents/IR_OpenArm/logs/vr_real，10/28–29）：控制实际 ~56 Hz，读 14 电机占 ~10.8 ms/周期；
+  “不可达”暂停主因左 J7（~15°）到限 + 旧加权 6D DLS。已改为位置优先 IK、仅位置残差暂停、姿态受限显式提示（3192eef）；
+  回放复现日志暂停率（21.9% vs 22.5%）为验证手段。真正位置不可达仍保持（10/26 设计约束）。
+- 未改、待真机 A/B 的两条：(1) 输入/控制拍频：20% 周期 0 包、7% 两包，IK 差分速度前馈会放大；候选=时间戳重采样（加延迟）。
+  (2) MIT 目标零阶保持锯齿 kp·|v|·dt p95≈0.75 Nm@56Hz；候选=半周期前引或提高写入频率。
+- 升降（DM4310 ID1，独立 USB-CAN，`vr_real --lift`）：不自锁，失能即以 ~20°/s（电机角）下滑；上升命令实测 ~-50°/s、~0.47 Nm；
+  电机角 ±12.5 rad 回绕。按键松开→限力矩减速→位置保持 + 学习的重力前馈；故障=全体失能（升降随之下滑）。下降方向未实测。
+- tests/*.cjs（浏览器）已纳入 unittest（test_browser_scripts.py）；改 vr.js 必跑。
