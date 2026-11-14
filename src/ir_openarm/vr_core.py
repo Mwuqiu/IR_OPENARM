@@ -340,8 +340,19 @@ class DualArmVR:
             if isinstance(trigger, (int, float)) and math.isfinite(trigger):
                 a['grip_target'] = float(np.clip(trigger, 0, 1))
 
-    def solve(self, side, target, iterations=14):
-        """Local IK seeded from last command, bounded increments, mild nullspace home bias."""
+    def solve(self, side, target, iterations=14, damping=.025, rotation_weight=.35, gate_m=.005):
+        """Local position-first IK seeded from the last solution.
+
+        Position is the primary task; orientation is solved in its null space
+        and faded out while the position residual exceeds gate_m. Joints
+        pinned at a working limit and pushed further out leave the solve, so
+        the remaining joints take over instead of the stalled one absorbing
+        the iteration budget. The best iterate (position first, then
+        orientation) is returned. Replayed real VR logs (2026-10-29): when a
+        wrist joint (left J7: ~15 deg range) saturated, the former weighted
+        6-D DLS traded position for orientation and paused the arm.
+        Bounded increments and the mild home bias are unchanged.
+        """
         a = self.arms[side]
         # Warm-start from the last solved pose, independently of the slower
         # motor command. Keep the seed local after physical tracking lag.
@@ -349,19 +360,45 @@ class DualArmVR:
         self.ik.qpos[:] = self.data.qpos
         jp, jr = self.jac_position, self.jac_rotation
         lo, hi = a['limits'].T
-        for _ in range(iterations):
+        lo_m, hi_m = lo + 0.015, hi - 0.015
+        best = None
+        for n in range(iterations + 1):
             self.ik.qpos[a['q']] = q
             mujoco.mj_forward(self.model, self.ik)
             p, r = self.tcp(side, self.ik)
-            error = np.r_[target[0] - p, 0.35 * rotation_vector(target[1] @ r.T)]
-            if np.linalg.norm(error) < 0.0004:
+            e_p = target[0] - p
+            e_r = rotation_vector(target[1] @ r.T)
+            score = (round(float(np.linalg.norm(e_p)), 5), float(np.linalg.norm(e_r)))
+            if best is None or score < best[0]:
+                best = (score, q.copy())
+            if n == iterations or (score[0] < 2e-4 and score[1] < 3e-3):
                 break
             mujoco.mj_jac(self.model, self.ik, jp, jr, p, a['tcp'])
-            jac = np.vstack([jp[:, a['dof']], 0.35 * jr[:, a['dof']]])
-            inverse = jac.T @ np.linalg.solve(jac @ jac.T + 0.025**2 * np.eye(6), np.eye(6))
-            step = inverse @ error + (np.eye(7) - inverse @ jac) @ (0.01 * (a['home'] - q))
+            Jp0, Jr0 = jp[:, a['dof']].copy(), jr[:, a['dof']].copy()
+            gate = max(0., 1. - score[0] / gate_m)
+            free = np.ones(7)
+            for _ in range(2):  # active set: drop joints pushed into a limit
+                Jp, Jr = Jp0 * free, Jr0 * free
+                pinv_p = Jp.T @ np.linalg.inv(Jp @ Jp.T + damping**2 * np.eye(3))
+                dq1 = pinv_p @ e_p
+                Np = np.diag(free) - pinv_p @ Jp
+                JrN = Jr @ Np
+                dq2 = Np @ JrN.T @ np.linalg.solve(JrN @ JrN.T + (10 * damping)**2 * np.eye(3),
+                                                   rotation_weight * e_r - Jr @ dq1)
+                dq2 *= min(1., .05 / max(np.linalg.norm(dq2), 1e-9))
+                # Home bias in the EXACT null space of both tasks: projecting it
+                # with the damped inverse leaked into orientation (replay of
+                # 2026-10-29 logs: orientation p95 5.8 deg vs 0.8 deg exact).
+                J = np.vstack([Jp, Jr])
+                bias = (np.diag(free) - np.linalg.pinv(J, rcond=1e-3) @ J) @ (0.01 * (a['home'] - q))
+                step = dq1 + gate * dq2 + bias
+                pushing = ((q <= lo_m + 1e-9) & (step < 0)) | ((q >= hi_m - 1e-9) & (step > 0))
+                if not np.any(pushing & (free > 0)):
+                    break
+                free[pushing] = 0.
             step *= min(1., 0.10 / max(np.max(np.abs(step)), 1e-9))
-            q = np.clip(q + step, lo + 0.015, hi - 0.015)
+            q = np.clip(q + step, lo_m, hi_m)
+        q = best[1]
         a['ik_seed'] = q.copy()
         self.ik.qpos[a['q']] = q
         mujoco.mj_forward(self.model, self.ik)
@@ -410,8 +447,11 @@ class DualArmVR:
             desired = self.solve(side, a['target'])
             paused=(a.get('tracking_pause') or {}).get('reason')=='ik'
             factor=.7 if paused else 1.
+            # Orientation that the wrist range cannot reach no longer pauses the
+            # arm; it is reported explicitly (orientation_limited) instead.
+            a['diagnostics']['orientation_limited']=bool(
+                a['diagnostics'].get('ik_error_rad',0)>self.config.get('max_ik_rotation_error_rad',math.inf))
             if (a['diagnostics'].get('ik_error_m',0)>factor*self.config.get('max_ik_position_error_m',math.inf)
-                or a['diagnostics'].get('ik_error_rad',0)>factor*self.config.get('max_ik_rotation_error_rad',math.inf)
                 or np.any(desired<a['limits'][:,0]) or np.any(desired>a['limits'][:,1])):
                 a['target']=(p,r)
                 self.pause_arm(a,{'reason':'ik','message':'目标不可达或接近关节边界，保持支撑；目标恢复可达后继续。'})
@@ -534,7 +574,9 @@ class DualArmVR:
     def status(self):
         result = {side: {'engaged': a['engaged'], 'error_mm': round(a['error_m'] * 1000, 1),
                        'rotation_error_deg': round(math.degrees(a['error_rad']), 1),
-                       'tracking_pause':a.get('tracking_pause')}
+                       'tracking_pause':a.get('tracking_pause'),
+                       'orientation_limited_deg':(round(math.degrees(a['diagnostics'].get('ik_error_rad',0)),1)
+                           if a['engaged'] and a['diagnostics'].get('orientation_limited') else None)}
                 for side, a in self.arms.items()}
         if self.task:
             result['task'] = self.task.status()

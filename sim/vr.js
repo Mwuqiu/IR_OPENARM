@@ -164,7 +164,7 @@ function renderStatus(){
  else if(continuous()&&!calibration?.aligned)message=calibration?.message||'首次自动校准：双手等高自然分开，松握并静止约1秒。无需按 X/Y。';
  else if(continuous()&&c.mode==='vr')message='朝向已锁定，握把按住持续跟随、松开保持。目标在夹爪中心；握把接管后，先松扳机，再扣下闭合、松开张开。A/B/X/Y 无动作，状态看仿真窗口角落。';
  else if(continuous()&&c.mode==='hold')message=telemetry.continuous?.notice||'双臂保持；恢复追踪后松握再接管。';
- else if(hardware()&&c.mode==='vr')message=['left','right'].flatMap(s=>[telemetry[s]?.tracking_pause?.message,telemetry.grippers?.[s]?.pause?.message].filter(Boolean).map(m=>(s==='left'?'左侧：':'右侧：')+m)).join('；')||calibrationText();
+ else if(hardware()&&c.mode==='vr')message=['left','right'].flatMap(s=>[telemetry[s]?.tracking_pause?.message,telemetry[s]?.orientation_limited_deg!=null?`姿态受限：腕部到限位，位置继续跟随（姿态偏差 ${telemetry[s].orientation_limited_deg}°）`:null,telemetry.grippers?.[s]?.pause?.message].filter(Boolean).map(m=>(s==='left'?'左侧：':'右侧：')+m)).join('；')||calibrationText();
  else if(c.mode==='vr')message='VR 遥操作已就绪：按住手柄内侧握把键，对应臂跟随；松开保持。';
  else if(telemetry.task)message='桌面取放任务已就绪。方块稳定落入篮内后显示成功；此场景禁止回零。';
  if(hardware()&&c.enabled&&c.effort_warnings?.length)message+=' · 软件力矩限幅/反馈超预算，继续输出：'+c.effort_warnings.map(w=>(w.side==='left'?'左':'右')+'J'+w.motor+' '+w.duration_s.toFixed(1)+'秒').join('，')+'。请观察是否打滑或下移；可手动保持或失能。';
