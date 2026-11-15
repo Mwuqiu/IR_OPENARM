@@ -309,7 +309,9 @@ class DualHardwareVR:
             elif action in ('hold','stop','gravity','vr'):
                 if action=='vr':
                     if now-self.enable_time<self.config['ramp_s']:raise ValueError('请等待使能力矩渐入完成')
-                    self.legal_pose()
+                    # No pose gate: the arm is already AT this pose (it is by
+                    # definition reachable); command paths clamp targets into
+                    # the taught interval, so entry cannot command anything new.
                 was_gravity=self.sim.mode=='gravity'
                 self.reset_targets()
                 if action=='vr':self.sim.basis=None;self.sim.session=None

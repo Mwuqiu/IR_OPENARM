@@ -308,7 +308,7 @@ class HardwareTests(unittest.TestCase):
         from ir_openarm.cli.keyboard_teleop import ReadySequencer
         clock = [1000.]
         with patch('time.monotonic', lambda: clock[0]), patch('ir_openarm.controller.time.sleep'):
-            b, sessions = self.backend(FollowingBus.make, left_j4=-.05)   # sagged below the J4 soft limit
+            b, sessions = self.backend(FollowingBus.make, left_j4=-.3)   # sagged below the re-taught J4 stop
             b.preflight(); b.authorize(); b.enable(clock[0])
             kb = KeyboardTeleop(b.sim, last_action=lambda: b.last_action)
             seq = ReadySequencer(b, kb)
@@ -355,7 +355,7 @@ class HardwareTests(unittest.TestCase):
         from ir_openarm.cli.keyboard_teleop import ReadySequencer
         clock = [1000.]
         with patch('time.monotonic', lambda: clock[0]), patch('ir_openarm.controller.time.sleep'):
-            b, _ = self.backend(FollowingBus.make, left_j4=-.05)
+            b, _ = self.backend(FollowingBus.make, left_j4=-.3)   # below the re-taught J4 stop (-6.2 deg)
             b.preflight(); b.authorize(); b.enable(clock[0])
             clock[0] += b.config['ramp_s'] + 1
             kb = KeyboardTeleop(b.sim, last_action=lambda: b.last_action)

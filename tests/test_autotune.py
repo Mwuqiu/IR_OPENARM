@@ -76,7 +76,7 @@ class AutoTuneTests(unittest.TestCase):
         config = settings()
         session = IdentificationSession(bus, config)
         start = dict(bus.positions)
-        start[4] = math.radians(4)
+        start[4] = math.radians(-20)   # below the re-taught J4 lower stop
         with self.assertRaises(ValueError):
             AutoTuneProgram(config).prepare(session, start)
         self.assertFalse(bus.enabled)

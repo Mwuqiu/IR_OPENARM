@@ -1,4 +1,5 @@
 import unittest
+import math
 from pathlib import Path
 from ir_openarm.cli.gravity_drag import GravityDragSession
 from ir_openarm.identification import settings,PosePreparationError
@@ -39,7 +40,7 @@ class DragTests(unittest.TestCase):
 
     def test_margin_warning_and_large_manual_displacement_do_not_stop(self):
         bus,s=self.create();frame=s.read_frame(1)
-        frame[2]['q_rad']=-.145  # -8.31deg: in 2deg margin, within physical model range.
+        frame[2]['q_rad']=s.model[2].lower_rad+s.safety.limit_margin_rad*.5  # inside the 2deg margin by construction
         frame[1]['q_rad']+=.2  # More than the position-servo 5deg jump threshold.
         rows=s.command_frame(frame,{}, {},.8)
         self.assertIsNotNone(rows['2']['limit_warning'])
@@ -59,14 +60,14 @@ class DragTests(unittest.TestCase):
 
     def test_warning_policy_can_start_in_margin_without_position_servo_seed(self):
         c=settings(Path(__file__).resolve().parents[1]/'config/gravity_drag_right.json')
-        bus=SyntheticBus();bus.positions[2]=-.145
+        bus=SyntheticBus();bus.positions[2]=math.radians(-30)   # below the re-taught J2 lower stop
         s=GravityDragSession(bus,c);s.preflight();s.enable()
         self.assertEqual(len(bus.enabled),7)
         self.assertFalse(bus.commands)
 
     def test_stop_policy_still_rejects_pose_outside_margin(self):
         c=settings(Path(__file__).resolve().parents[1]/'config/gravity_drag_right.json');c['limit_policy']='stop'
-        bus=SyntheticBus();bus.positions[2]=-.145
+        bus=SyntheticBus();bus.positions[2]=math.radians(-30)   # below the re-taught J2 lower stop
         s=GravityDragSession(bus,c)
         with self.assertRaises(PosePreparationError):s.preflight()
         self.assertFalse(bus.enabled)

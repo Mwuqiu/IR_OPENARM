@@ -131,8 +131,13 @@ class IdentificationSession(Controller):
             if direction not in (-1, 1) or not math.isfinite(offset):
                 raise ValueError(f'J{i}: invalid selected-side calibration')
             spec.direction, spec.offset_rad = direction, offset
-            spec.lower_rad = max(lo, m.get('min_rad', lo), cal.get('lower_rad', lo))
-            spec.upper_rad = min(hi, m.get('max_rad', hi), cal.get('upper_rad', hi))
+            # Operator-taught ranges are authoritative (they ARE the measured
+            # physical travel on this rig); the model range only fills gaps.
+            # Calibration may still narrow, never widen beyond measurement.
+            spec.lower_rad = m.get('min_rad', lo)
+            spec.upper_rad = m.get('max_rad', hi)
+            spec.lower_rad = max(spec.lower_rad, cal.get('lower_rad', spec.lower_rad))
+            spec.upper_rad = min(spec.upper_rad, cal.get('upper_rad', spec.upper_rad))
             if spec.lower_rad >= spec.upper_rad:
                 raise ValueError(f'J{i}: empty selected-side limit intersection')
         self.safety.limit_margin_rad = math.radians(config['limit_margin_deg'])

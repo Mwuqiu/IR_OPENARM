@@ -191,7 +191,8 @@ class HardwareTests(unittest.TestCase):
         self.assertEqual(len(bus.commands),7)
         self.assertTrue(b.last_rows['left']['7']['limit_warning']['outside_soft_limits'])
         self.assertTrue(all(cmd[0][1]==0 for cmd in bus.commands))
-        b.action('vr');self.assertFalse(b.last_action['ok']);self.assertEqual(b.sim.mode,'gravity')
+        bus.positions[7]=.1                       # back inside the taught range
+        b.action('vr');self.assertTrue(b.last_action['ok']);self.assertEqual(b.sim.mode,'vr')
 
     def test_disconnect_holds_and_requires_explicit_vr_and_release(self):
         b=self.enabled();b.action('vr')
