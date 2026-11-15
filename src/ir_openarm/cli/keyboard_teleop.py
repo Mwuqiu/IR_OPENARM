@@ -226,7 +226,7 @@ def run_hardware(args):
         kinematics = make_keyboard_sim(start_at_zero=False)
         kinematics.config['input_source'] = 'keyboard'
         backend = tracking_backend(sessions, kinematics, c, log, tracking)
-        backend.gravity_fallback = True  # position-guard trips -> gravity drag, not disable
+        backend.gravity_fallback = True  # position-guard trips: hold in place, stay enabled
         backend.preflight()
         teleop = KeyboardTeleop(backend.sim, last_action=lambda: backend.last_action)
         teleop.message = '本地授权后在当前位置保持。渐入完成后按 0 回准备姿态。'

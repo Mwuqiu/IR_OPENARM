@@ -45,24 +45,29 @@ class HardwareTests(unittest.TestCase):
         self.assertEqual(b.disable_confirmed,confirmed)
         for s in b.sessions.values():self.assertFalse(s.bus.enabled)
 
-    def test_position_fault_falls_back_to_gravity_when_enabled(self):
+    def test_position_fault_freezes_in_place_and_stays_enabled(self):
+        import numpy as np
         b=self.enabled();b.gravity_fallback=True
         commands={s:len(sess.bus.commands) for s,sess in b.sessions.items()}
-        for s in b.sessions.values():s.bus.positions[4]+=.3   # measured pose far from the held command
+        for s in b.sessions.values():s.bus.positions[4]+=.3   # arm fell behind the command
+        measured={s:np.array([b.frames[s][i]['q_rad'] for i in range(1,8)]) for s in b.sessions}   # pre-move; the fault frame reads the moved pose
         self.cycle(b)
         self.assertTrue(b.enabled);self.assertIsNone(b.fault)
-        self.assertEqual(b.sim.mode,'gravity')
+        self.assertEqual(b.sim.mode,'hold')
         self.assertIn('tracking error',b.soft_fault)
         self.assertEqual(b.motion_inhibit['reason'],'position_fault')
-        self.assertTrue(any(e['kind']=='gravity_fallback' for e in b.events))
+        self.assertTrue(any(e['kind']=='hold_fallback' for e in b.events))
         for side,s in b.sessions.items():
             sent=s.bus.commands[commands[side]:]
-            self.assertEqual(len(sent),7)                        # one gravity frame, same cycle
-            self.assertTrue(all(args[1]==0. for args,kw in sent))  # Kp exactly zero
-        self.assertNotIn('vr',b.allowed_actions());self.assertIn('gravity',b.allowed_actions())
+            self.assertEqual(len(sent),7)                        # one hold frame, same cycle
+            kp=[c[0][1] for c in sent]
+            self.assertTrue(all(k>0 for k in kp))                # position stiffness kept
+            j4=[c[0][3] for c in sent if c[0][0]==4][0]          # J4 target = the freshly measured pose
+            self.assertAlmostEqual(j4,measured[side][3]+.3,places=5)
+        self.assertNotIn('vr',b.allowed_actions());self.assertIn('hold',b.allowed_actions())
         self.assertEqual(b.status()['control']['soft_fault'],b.soft_fault)
-        self.cycle(b)                                            # keeps dragging, no new fault
-        self.assertTrue(b.enabled);self.assertEqual(b.sim.mode,'gravity')
+        self.cycle(b)                                            # keeps holding, no new fault
+        self.assertTrue(b.enabled);self.assertEqual(b.sim.mode,'hold')
         b.disable('test')
 
     def test_position_fault_still_disables_without_fallback(self):
@@ -183,8 +188,10 @@ class HardwareTests(unittest.TestCase):
         self.assertTrue(all(not s.bus.commands for s in b.sessions.values()))
 
     def test_gravity_keeps_warning_and_speed_observation_policy(self):
-        b=self.enabled();b.action('gravity');bus=b.sessions['left'].bus
-        bus.positions[7]=-.3;status=bus.status
+        b=self.enabled()
+        b.sessions['left'].bus.positions[7]=1.7   # outside the re-taught J7 range
+        b.action('gravity');bus=b.sessions['left'].bus
+        bus.positions[7]=-1.7;status=bus.status   # outside the re-taught range
         def speed(i,timeout=None):
             row=status(i,timeout)
             if i==1:row['velocity_rad_s']=1.5

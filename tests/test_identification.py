@@ -234,7 +234,7 @@ class AcquisitionTests(unittest.TestCase):
             self.assertEqual(set(bus.disables),set(range(1,8)))
 
     def test_recapture_rechecks_pose_and_sweep_endpoint_before_enable(self):
-        for mode, position in [('hold', math.radians(1)), ('sweep', math.radians(77))]:
+        for mode, position in [('hold', math.radians(1)), ('sweep', math.radians(150))]:   # outside the re-taught J4 range
             with self.subTest(mode=mode):
                 bus=SyntheticBus();session=IdentificationSession(bus,settings())
                 def confirm():

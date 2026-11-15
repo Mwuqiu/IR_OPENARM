@@ -140,7 +140,7 @@ class CommandTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'usb_identity'):
             validate_lift_config({'schema': 1})
         with self.assertRaisesRegex(ValueError, 'up_speed_deg_s'):
-            settings(up_speed_deg_s=90.)
+            settings(up_speed_deg_s=1200.)
         with self.assertRaisesRegex(ValueError, '未知'):
             settings(turbo=True)
         with self.assertRaisesRegex(ValueError, '保持力矩'):

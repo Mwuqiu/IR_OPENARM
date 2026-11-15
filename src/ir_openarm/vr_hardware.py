@@ -95,8 +95,9 @@ class DualHardwareVR:
         # False when the start pose is physically constrained (e.g. arms resting
         # on the chassis): the unmodelled ready/zero paths are not offered.
         self.pose_moves=True
-        # True: a PositionFault switches to gravity drag (soft fault) instead
-        # of disabling. Feedback/bus/state/deadline faults always disable.
+        # True: a PositionFault freezes the arm in place, enabled (hold at the
+        # measured pose), instead of disabling. Feedback/bus/state/deadline
+        # faults always disable.
         self.gravity_fallback=False
         self.soft_fault=None
         self.authorized=False
@@ -331,43 +332,42 @@ class DualHardwareVR:
         self.event('action',result=self.last_action)
 
     def soften(self,reason,now):
-        """Position fault -> gravity drag on both arms, in this same cycle.
+        """Position fault -> hold in place, enabled, in this same cycle.
 
-        Only when enabled and not already in gravity; the pending (rejected)
-        position frame was never written. Returns False when the gravity
-        frame itself cannot be built or sent -- the caller then disables.
-        The latched motion_inhibit keeps position modes locked until a local
-        restart; gravity, hold-free drag and disable remain available.
+        Operator decision (loaded 4 kg rig, 2026-11-15): keep active support.
+        The rejected position frame was never written; targets are recaptured
+        from live feedback so the arm freezes exactly where it physically is.
+        Position modes stay locked until a local restart. Returns False when
+        even the hold frame cannot be sent -- the caller then disables.
         """
         if not (self.gravity_fallback and self.enabled and self.sim.mode!='gravity'):
             return False
         try:
             self.reset_targets()
-            self.sim.mode='gravity'
-            self.motion_inhibit={'reason':'position_fault','action':'gravity_fallback','message':
-                f'位置保护触发（{reason}）：已切换为重力补偿，双臂仍有支撑但不锁位置；'
+            self.sim.mode='hold'
+            self.motion_inhibit={'reason':'position_fault','action':'hold_fallback','message':
+                f'位置保护触发（{reason}）：已保持当前位置（使能不变，双臂仍托着）；'
                 '位置模式已锁定，需本地重启入口。'}
             self.soft_fault=reason
             for side in SIDES:
-                s=self.sessions[side]
-                pending,_=s.prepare_frame(self.frames[side],s.config['gravity_scale']*self.ramp(now,self.enable_time))
+                pending,_=self.position_frame(side,now,1/self.config['requested_hz'])
                 for cmd in pending:
                     if self.interrupt():raise HardwareStop('web disable')
-                    i,kp,kd,q,tau=cmd
-                    s.bus.control_mit(i,kp,kd,q,dq=0.,tau=tau)
+                    if len(cmd)==5:
+                        i,kp,kd,q,tau=cmd;dq=0.
+                    else:i,kp,kd,q,dq,tau=cmd
+                    self.sessions[side].bus.control_mit(i,kp,kd,q,dq=dq,tau=tau)
             if self.lift:
-                # The lift has no gravity drag (not self-locking): it keeps
-                # an active hold, which the next cycle continues.
                 i,kp,kd,q,dq,tau=self.lift.prepare(now,1/self.config['requested_hz'],False)[0]
                 self.lift.bus.control_mit(i,kp,kd,q,dq=dq,tau=tau)
         except HardwareStop:
             self.disable('web disable')
             return True
         except Exception as exc:
-            self.event('gravity_fallback_failed',reason=reason,error=f'{type(exc).__name__}: {exc}')
+            self.event('hold_fallback_failed',cause=reason,error=f'{type(exc).__name__}: {exc}')
             return False
-        self.last_action={'id':None,'action':'gravity','ok':False,'message':self.motion_inhibit['message']}
-        self.event('gravity_fallback',cause=reason,message=self.motion_inhibit['message'])
+        self.last_action={'id':None,'action':'hold','ok':False,'message':self.motion_inhibit['message']}
+        self.event('hold_fallback',cause=reason,message=self.motion_inhibit['message'])
         print(self.motion_inhibit['message'],flush=True)
         return True
 
