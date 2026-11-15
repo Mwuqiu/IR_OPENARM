@@ -112,6 +112,7 @@ class DualHardwareVR:
         self.fault=None
         self.motion_inhibit=None
         self.speed_pauses={}
+        self.strong=None               # strength-test state (see start_strong)
         self.route=None                # taught joint-space route (see load_route)
         self.route_run=None
         self.feedback_miss={}
@@ -210,6 +211,15 @@ class DualHardwareVR:
         self.authorized=True
         self.event('local_authorization')
 
+    # Strength test: datasheet PEAK torque per joint (J8009P / J4340 / J4310), stiffness
+    # staged up to the upper end of the stock OpenArm gains. Operator authorised 2026-11-15
+    # (arms held by hand). Oscillation -> step back one stage and lock; never disable.
+    STRONG_CAP=[40.,40.,27.,27.,7.,7.,7.]
+    STRONG_KP=[240.,240.,200.,200.,40.,40.,40.]
+    STRONG_KD=[4.,4.,3.,3.,.8,.8,.8]
+    STRONG_GRIP={'kp':100.,'kd':3.5,'budget':7.}
+    STRONG_STAGES=(0.,.1,.25,.5,.75,1.)
+    STRONG_STAGE_S=2.5
     ROUTE_SPEED=.17         # rad/s max joint speed along a taught route
     ROUTE_ACCEL=.3          # rad/s^2
     ROUTE_PAUSE_S=1.5
@@ -342,7 +352,56 @@ class DualHardwareVR:
             a['command']=q;a['velocity']=tangent*sd_
         self.sim.mode='moving_route'
 
+    def start_strong(self,now):
+        self.strong={'stage':0,'since':now,'locked':False,'peak':{},'dq_hist':{},'note':'', 'start':now}
+        self.event('strong_start',stages=list(self.STRONG_STAGES))
+
+    def strong_fraction(self):
+        return self.STRONG_STAGES[self.strong['stage']]
+
+    def strong_gains(self,i):
+        f=self.strong_fraction();j=i-1
+        kp0=float(self.config['kp'][j]);kd0=float(self.config['kd'][j])
+        return kp0+f*(self.STRONG_KP[j]-kp0),kd0+f*(self.STRONG_KD[j]-kd0),self.STRONG_CAP[j]
+
+    def update_strong(self,now):
+        st=self.strong
+        if st is None:return
+        f=self.strong_fraction()
+        if self.grippers:
+            g=self.grippers.settings
+            self.grippers.strong={'kp':g['kp']+f*(self.STRONG_GRIP['kp']-g['kp']),
+                                  'kd':g['kd']+f*(self.STRONG_GRIP['kd']-g['kd']),
+                                  'budget':g['torque_limit_nm']+f*(self.STRONG_GRIP['budget']-g['torque_limit_nm'])}
+        # oscillation: >=8 dq sign changes (beyond a dead-band) within 1 s on any joint
+        bad=None
+        for side in SIDES:
+            for i in IDS:
+                dq=self.frames[side][i]['dq_rad_s']
+                h=st['dq_hist'].setdefault((side,i),[])
+                h.append((now,dq));
+                while h and now-h[0][0]>1.:h.pop(0)
+                sig=[1 if v>.08 else -1 if v<-.08 else 0 for _,v in h];sig=[x for x in sig if x]
+                flips=sum(1 for a,b in zip(sig,sig[1:]) if a!=b)
+                if flips>=8 or abs(dq)>3.:bad=(side,i,flips,dq)
+                tau=abs(self.frames[side][i]['torque_feedback_nm'])
+                if tau>st['peak'].get((side,i),0.):st['peak'][(side,i)]=tau
+        if bad and not st['locked']:
+            st['locked']=True
+            st['stage']=max(0,st['stage']-1);st['since']=now
+            st['note']=f'{bad[0]} J{bad[1]} 震荡（1s内{bad[2]}次换向，dq={bad[3]:+.2f}）：退回上一档并锁定'
+            for h in st['dq_hist'].values():h.clear()
+            self.event('strong_oscillation',side=bad[0],joint=bad[1],flips=bad[2],dq=bad[3],stage=st['stage'])
+            print(f'最大力矩保持：{st["note"]}',flush=True)
+        elif not st['locked'] and st['stage']<len(self.STRONG_STAGES)-1 and now-st['since']>=self.STRONG_STAGE_S:
+            st['stage']+=1;st['since']=now
+            self.event('strong_stage',stage=st['stage'],fraction=self.STRONG_STAGES[st['stage']],
+                       peak_tau={f'{k[0]}{k[1]}':round(v,2) for k,v in st['peak'].items()})
+            print(f'最大力矩保持：第{st["stage"]}档（刚度比例 {self.STRONG_STAGES[st["stage"]]:.2f}）',flush=True)
+
     def reset_targets(self):
+        self.strong=None
+        if self.grippers:self.grippers.strong=None
         self.route_run=None
         self.transition=None
         self.speed_pauses.clear()
@@ -457,6 +516,7 @@ class DualHardwareVR:
         if self.transition is None and self.route_run is None:
             out+=['gravity','vr']+(['ready','zero'] if self.pose_moves else [])
             if self.route is not None and self.sim.mode=='hold':out+=['route']
+            if self.sim.mode=='hold' and not self.strong:out+=['strong']
         return out
 
     def action(self,action,request_id=None,now=None):
@@ -482,6 +542,10 @@ class DualHardwareVR:
                 if action=='vr':self.sim.basis=None;self.sim.session=None
                 self.sim.mode='hold' if action=='stop' else action
                 if was_gravity and action!='gravity':self.position_ramp=now
+            elif action=='strong':
+                if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
+                    raise ValueError('请等待力矩/位置刚度渐入完成')
+                self.start_strong(now)
             elif action=='route':
                 if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
                     raise ValueError('请等待力矩/位置刚度渐入完成')
@@ -627,6 +691,8 @@ class DualHardwareVR:
             step_cap=max(.001,self.config['target_speed_rad_s']*dt*1.05)
             q=float(np.clip(q,self.previous[side][i-1]-step_cap,self.previous[side][i-1]+step_cap))
             leash=self.config['tracking_error_rad']
+            if self.strong:
+                skp,_,scap=self.strong_gains(i);leash=max(leash,scap/max(skp,1e-6))
             error=q-row['q_rad']
             leashed=False
             if abs(error)>leash:
@@ -639,12 +705,14 @@ class DualHardwareVR:
             motor_q=float(np.clip(spec.joint_to_motor(q),-12.5,12.5))   # re-encode AFTER the clamps
             kp=float(self.config['kp'][i-1])*stiffness
             kd=float(self.config['kd'][i-1])
+            if self.strong:
+                skp,skd,_=self.strong_gains(i);kp=skp*stiffness;kd=skd
             # Blend when switching out of gravity drag; no instantaneous
             # increase from partial drag compensation to position holding.
             ff_scale=drag_scales[i-1]+stiffness*(scales[i-1]-drag_scales[i-1])
             ff=ramp*ff_scale*g[i]
             pd=kp*(q-row['q_rad'])+kd*(v-row['dq_rad_s'])
-            cap=s.config['torque_limit_nm'][i-1]
+            cap=self.STRONG_CAP[i-1] if self.strong else s.config['torque_limit_nm'][i-1]
             kp,kd,ff,pd,limited=saturate(kp,kd,ff,pd,cap)
             pending.append((i,kp,kd,motor_q,v/spec.direction,ff/spec.direction))
             rows[str(i)]={**row,'target_rad':q,'target_velocity_rad_s':v,'leash_clamped':leashed,'actual_overspeed':overspeed,'kp':kp,'kd':kd,
@@ -789,6 +857,7 @@ class DualHardwareVR:
             if self.sim.mode=='vr' and any(a['engaged'] or a.get('trigger_input_valid') for a in self.sim.arms.values()) and now-self.sim.last_receive>self.config['input_timeout_s']:
                 self.connection_lost('pose timeout')
             self.update_speed_pauses(now)
+            self.update_strong(now)
             if self.transition:
                 tr=self.transition;u=min(1.,max(0.,(now-tr['start'])/tr['duration']))
                 h=10*u**3-15*u**4+6*u**5
@@ -905,6 +974,7 @@ class DualHardwareVR:
             'gravity_enabled':self.enabled,'allowed_actions':self.allowed_actions(),
             'last_action':self.last_action,'fault':self.fault,'soft_fault':self.soft_fault,'local_authorized':self.authorized,
             'motion_inhibit':self.motion_inhibit,'route_available':self.route is not None,
+            'strong':None if not self.strong else {'stage':self.strong['stage'],'stages':len(self.STRONG_STAGES),'locked':self.strong['locked'],'note':self.strong['note']},
             'disabled_confirmed':self.disable_confirmed,'gripper_enabled':bool(self.grippers) and self.enabled}
         result['control']['disable_errors']=list(self.last_disable_errors)
         result['control']['effort_warnings']=list(self.effort_warnings)

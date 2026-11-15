@@ -27,7 +27,7 @@ const feeds=['left_wrist','chest','right_wrist'].map(name=>({name,image:new Imag
 const panel={name:'controls',image:$('#control-texture'),texture:null,buffer:null};
 const vertex='attribute vec3 position;attribute vec2 uv;uniform mat4 projection;uniform mat4 view;varying vec2 texUV;void main(){texUV=uv;gl_Position=projection*view*vec4(position,1.0);}';
 const fragment='precision mediump float;varying vec2 texUV;uniform sampler2D screen;void main(){gl_FragColor=texture2D(screen,texUV);}';
-const activeModes={enable:'hold',gravity:'gravity',vr:'vr',hold:'hold',ready:'moving_ready',zero:'moving_zero',route:'moving_route',disable:'disabled'};
+const activeModes={enable:'hold',gravity:'gravity',vr:'vr',hold:'hold',ready:'moving_ready',zero:'moving_zero',route:'moving_route',strong:'hold',disable:'disabled'};
 function hardware(){return telemetry.control?.backend==='hardware';}
 function fresh(){return connected&&receivedAt>0&&performance.now()-receivedAt<1800;}
 function can(action){return !observing&&(!desktopConsole||hardware()||['status','hold','vr','ready','stop','disable','reset_task','recalibrate','calibrate_start','calibrate_finish'].includes(action))&&fresh()&&(telemetry.control?.allowed_actions||[]).includes(action)&&(!pending||['hold','disable','input_pause'].includes(action));}
@@ -146,7 +146,7 @@ function renderStatus(){
  for(const side of ['left','right'])$('#joints-'+side).textContent=(telemetry[side]?.joint_deg||Array(7).fill('—')).map((q,i)=>`J${i+1} ${q}°`).join('　');
  $('#task-help').hidden=!telemetry.task;
  if(continuous()&&telemetry.task)$('#task-help').textContent='抓方块：张开夹爪，对准方块两侧后逐渐扣扳机；两指接触后辅助夹持。移动到篮子上方，松扳机释放。电脑 C 重新校准、R 重置方块；A/B/X/Y 无动作。';
- for(const a of P.actions){const b=$('#action-'+a.id);b.disabled=!can(a.id);b.hidden=a.id==='reset_task'&&!telemetry.task||a.id==='route'&&!(hardware()&&telemetry.control?.route_available)||continuous()&&['ready','zero','gravity','disable'].includes(a.id);b.classList.toggle('active',isFresh&&activeModes[a.id]===c.mode&&a.id!=='enable');}
+ for(const a of P.actions){const b=$('#action-'+a.id);b.disabled=!can(a.id);b.hidden=a.id==='reset_task'&&!telemetry.task||a.id==='route'&&!(hardware()&&telemetry.control?.route_available)||a.id==='strong'&&!hardware()||continuous()&&['ready','zero','gravity','disable'].includes(a.id);b.classList.toggle('active',isFresh&&activeModes[a.id]===c.mode&&a.id!=='enable');}
  if(continuous()){$('#action-vr').querySelector('strong').textContent='恢复跟随';$('#action-vr').querySelector('small').textContent='先松开握把，再握住接管';}
  let message='选择控制模式。握把控制对应臂，松开保持；头显内可直接点击下方控制面板。';
  if(!isFresh)message=(connectionIssue||'等待服务端状态，控制按钮暂不可用。')+' 断连时后端停止跟随并保持；重连不会自动恢复遥操作。';

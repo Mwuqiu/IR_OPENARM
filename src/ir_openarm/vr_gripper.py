@@ -54,6 +54,7 @@ class VRGrippers:
         self.contact_hold={side:False for side in SIDES}
         self.feedback_over_budget={side:False for side in SIDES}
         self.settings=dict(DEFAULTS)
+        self.strong=None     # {'kp','kd','budget'}: strength test, wide limits, no stall/lag pauses
         self.route_goal={side:None for side in SIDES}   # 'open'/'closed' while a taught route drives the gripper
         self.missing={}                       # side -> monotonic time feedback first went missing
         self.lost={side:False for side in SIDES}
@@ -132,6 +133,7 @@ class VRGrippers:
             self.stalled_s[side]=0.;self.progress_q[side]=row['angle_rad']
             self.contact_hold[side]=False
             self.route_goal[side]=None
+        self.strong=None
 
     def prepare(self,side,mode,arm,dt,ramp):
         c=self.settings;row=self.rows[side];q=row['angle_rad']
@@ -181,14 +183,18 @@ class VRGrippers:
         target=old+v*dt
         cal=self.calibration['arms'][side];lo,hi=sorted((cal['open_rad'],cal['closed_rad']))
         target=max(min(lo,old),min(max(hi,old),target))
-        if abs(target-q)>c['tracking_error_rad']:
+        if not self.strong and abs(target-q)>c['tracking_error_rad']:
             self.paused[side]={'reason':'tracking_lag','error_rad':target-q,
                 'message':'夹爪跟踪滞后，已暂停该侧夹爪；松开扳机后再按重试。双臂继续支撑。'}
         if self.paused[side]:
             # Stop accumulating position error and remove squeezing effort.
             # Feedback/state/range/speed guards still apply in read_side().
             target=q;v=0.
-        cmd=command(q,row['velocity_rad_s'],target,c['torque_limit_nm'],c['kp']*ramp,c['kd'])
+        if self.strong:
+            st=self.strong
+            cmd=command(q,row['velocity_rad_s'],target,st['budget'],st['kp']*ramp,st['kd'],max_budget=10.,max_kp=500.,max_kd=5.)
+        else:
+            cmd=command(q,row['velocity_rad_s'],target,c['torque_limit_nm'],c['kp']*ramp,c['kd'])
         target=cmd[3]
         if abs(target-(old+v*dt))>1e-9:v=0.
         moving=abs(q-(self.progress_q[side] if self.progress_q[side] is not None else q))>=.003
@@ -196,7 +202,7 @@ class VRGrippers:
         if moving or not saturated:
             self.progress_q[side]=q;self.stalled_s[side]=0.
         else:self.stalled_s[side]+=dt
-        if self.stalled_s[side]>=.8 and self.paused[side] is None:
+        if self.stalled_s[side]>=.8 and self.paused[side] is None and not self.strong:
             closing_sign=1 if cal['closed_rad']>cal['open_rad'] else -1
             if (((valid and trigger<=.1 and self.activated[side]) or self.contact_hold[side])
                     and (target-q)*closing_sign>0):
@@ -217,7 +223,7 @@ class VRGrippers:
         return cmd,{**row,'target_rad':target,'target_velocity_rad_s':v,
             'kp':kp,'kd':kd,'feedforward_nm':tau,'command_estimate_nm':predicted,'input_armed':self.armed[side],
             'torque_saturated':abs(tau)>1e-9,'requested_estimate_nm':predicted-tau,
-            'torque_limit_nm':c['torque_limit_nm'],'feedback_over_budget':self.feedback_over_budget[side],
+            'torque_limit_nm':self.strong['budget'] if self.strong else c['torque_limit_nm'],'feedback_over_budget':self.feedback_over_budget[side],
             'pause':self.paused[side],'closing_obstruction_hold':self.contact_hold[side],
             'warnings':self.warnings[side]}
 
