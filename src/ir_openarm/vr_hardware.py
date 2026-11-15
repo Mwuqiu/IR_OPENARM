@@ -248,6 +248,12 @@ class DualHardwareVR:
                 # the lift backdrives (slides down) whenever it has no command.
                 if interrupt():raise HardwareStop('stop during lift enable')
                 self.lift.bus.enable(self.lift.id)
+                # A freshly enabled DM motor executes the LAST received MIT
+                # setpoint until the next command arrives; if the previous
+                # session ended mid-motion that stale velocity command slams
+                # the stationary screw (measured 3.8 Nm spikes on enable).
+                # Overwrite it with a neutral damping frame before any read.
+                self.lift.bus.control_mit(self.lift.id,0.,self.lift.s['kd'],0.,dq=0.,tau=0.)
                 self.lift.read(1,validate_motion=False)
                 self.lift.capture()
                 i,kp,kd,q,dq,tau=self.lift.prepare(time.monotonic(),1/self.config['requested_hz'],False)[0]
