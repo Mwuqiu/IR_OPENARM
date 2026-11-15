@@ -214,7 +214,7 @@ class DualHardwareVR:
     ROUTE_ACCEL=.3          # rad/s^2
     ROUTE_PAUSE_S=1.5
     ROUTE_START_TOL=math.radians(3.)
-    ROUTE_APPROACH_MAX=math.radians(20.)   # larger start error: refuse, move by hand
+    ROUTE_APPROACH_MAX=math.radians(35.)   # larger start error: refuse, move by hand
 
     def load_route(self,route):
         """Taught route: phases of per-side joint paths, executed in order while

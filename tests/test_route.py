@@ -83,13 +83,33 @@ class RouteTests(unittest.TestCase):
         r, _, _ = self.route(b)
         b.load_route(r)
         for i in IDS:
-            b.sessions['left'].bus.positions[i] += .5        # ~29 deg, beyond the 20 deg approach limit
+            b.sessions['left'].bus.positions[i] += .7        # ~40 deg, beyond the 35 deg approach limit
         self.tick(b, time.monotonic())                   # the next control cycle reads the new pose
         b.action('route', now=time.monotonic())
         self.assertFalse(b.last_action['ok'])
         self.assertIn('离示教起点太远', b.last_action['message'])
         self.assertTrue(b.enabled)
         self.assertEqual(b.sim.mode, 'hold')
+
+    def test_start_error_up_to_the_limit_is_approached_one_arm_at_a_time(self):
+        b = self.backend()
+        r, end_l, end_r = self.route(b)
+        b.load_route(r)
+        for sd in ('left', 'right'):
+            for i in IDS:
+                b.sessions[sd].bus.positions[i] += .5        # ~29 deg on BOTH arms
+        self.tick(b, time.monotonic())
+        log = self.run_route(b, seconds=600)
+        self.assertTrue(b.last_action['ok'], b.last_action)
+        np.testing.assert_allclose(np.array(log[-1][1]['left']), end_l, atol=math.radians(.5))
+        np.testing.assert_allclose(np.array(log[-1][1]['right']), end_r, atol=math.radians(.5))
+        both = 0
+        for a_, b_ in zip(log, log[1:]):
+            dt = b_[0] - a_[0]
+            vl = max(abs(np.array(b_[1]['left']) - np.array(a_[1]['left']))) / dt
+            vr = max(abs(np.array(b_[1]['right']) - np.array(a_[1]['right']))) / dt
+            both += vl > .02 and vr > .02
+        self.assertEqual(both, 0)
 
     def test_small_start_error_is_approached_slowly_then_route_runs(self):
         b = self.backend()
