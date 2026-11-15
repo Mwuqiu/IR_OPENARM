@@ -251,10 +251,21 @@ class VRLift:
             if abs(raw) > s['max_hold_error_rad']:
                 self.message = f'升降保持力不足：已偏离 {math.degrees(abs(raw)):.0f}°（电机角）'
             kp, q_des, dq_des = s['hold_kp'], max(-PMAX, min(PMAX, q + error)), 0.
+        # Clamp-at-limit: if the predicted torque (typically the damping term
+        # while braking a fast-spinning motor at enable) exceeds the budget,
+        # scale the gains down so the prediction sits exactly AT the limit and
+        # the frame is still sent -- decelerating within budget, never tripping.
+        # Only a feedforward alone beyond the limit is a real fault.
         estimate = kp * (q_des - q) + s['kd'] * (dq_des - dq) + ff
+        scale = 1.
         if abs(estimate) > s['torque_estimate_limit_nm'] + 1e-9:
-            raise RuntimeError(f'升降预测力矩 {estimate:.2f} Nm 超限')
-        cmd = (self.id, kp, s['kd'], q_des, dq_des, ff)
+            if abs(ff) > s['torque_estimate_limit_nm']:
+                raise RuntimeError(f'升降前馈力矩 {ff:.2f} Nm 超限')
+            margin = s['torque_estimate_limit_nm'] - abs(ff)
+            rest = kp * (q_des - q) + s['kd'] * (dq_des - dq)
+            scale = max(0., margin / abs(rest)) if abs(rest) > 1e-9 else 0.
+            estimate = ff + rest * scale
+        cmd = (self.id, kp * scale, s['kd'] * scale, q_des, dq_des, ff)
         return cmd, {**row, 'state': self.state, 'request': self.request, 'allowed': allowed,
                      'position_rad': self.position, 'target_velocity_rad_s': dq_des, 'kp': kp,
                      'target_rad': q_des, 'feedforward_nm': ff, 'estimated_torque_nm': estimate}
