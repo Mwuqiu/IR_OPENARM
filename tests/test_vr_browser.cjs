@@ -12,7 +12,7 @@ function make(hash='#pair=test-pair',search=''){
 }
 {
  const {context,element,socket}=make();
- assert.equal(socket.url,(globalThis.location.protocol==='https:'?'wss':'ws')+'://127.0.0.1:8451/ws?pair=test-pair');
+ assert.equal(socket.url,'ws://127.0.0.1:8451/ws?pair=test-pair');   // fake page runs on http:
  const c={backend:'hardware',enabled:false,disabled_confirmed:false,local_authorized:true,mode:'disabled',allowed_actions:['disable','status'],fault:'lost feedback'};
  socket.onmessage({data:JSON.stringify({control:c,scene:'real-teleop',left:{joint_deg:[1,2,3,4,5,6,7]}})});
  assert.match(element('#backend-label').textContent,/真机/);
@@ -48,14 +48,14 @@ function make(hash='#pair=test-pair',search=''){
 }
 {
  const {context,element,socket,sockets}=make('');
- assert.equal(socket.url,(globalThis.location&&location.protocol==='https:'?'wss':'ws')+'://127.0.0.1:8451/ws');
+ assert.equal(socket.url,'ws://127.0.0.1:8451/ws');
  socket.onerror();assert.equal(element('#pair-form').hidden,false);
  assert.match(element('#status').textContent,/6 位配对码/);
  element('#pair-code').value='123456';
  context.fetch=async()=>({ok:true});
  (async()=>{
   await element('#pair-form').onsubmit({preventDefault(){}});
-  assert.equal(socket.url,(globalThis.location&&location.protocol==='https:'?'wss':'ws')+'://127.0.0.1:8451/ws?pair=test-pair');
+  assert.equal(sockets.at(-1).url,'ws://127.0.0.1:8451/ws?pair=123456');
   assert.equal(context.localStorage['openarm-pair'],'123456');
  })().catch(e=>{console.error(e);process.exitCode=1;});
 }
@@ -134,7 +134,7 @@ console.log('Browser hardware/simulation labels, actual angles, unconfirmed disa
 })().catch(e=>{console.error(e);process.exitCode=1;});
 {
  const {context,socket}=make('', '?console=1');
- assert.equal(socket.url,(globalThis.location&&location.protocol==='https:'?'wss':'ws')+'://127.0.0.1:8451/console');
+ assert.equal(socket.url,'ws://127.0.0.1:8451/console');
  socket.onmessage({data:JSON.stringify({control:{backend:'simulation',mode:'vr',enabled:true,allowed_actions:['vr','hold','enable']}})});
  const count=socket.sent.length;
  vm.runInContext('send({left:{grip:true}})',context);
