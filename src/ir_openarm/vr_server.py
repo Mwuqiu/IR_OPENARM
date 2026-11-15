@@ -56,6 +56,10 @@ def local_ip():
 class BrowserBridge:
     def __init__(self, host='0.0.0.0', port=8443, runtime=None, hardware=False, pairing_token=None):
         self.host, self.port = host, port
+        # Plain-HTTP twin for the Quest USB tunnel (adb reverse): 127.0.0.1 is a
+        # secure context, so WebXR works without the self-signed certificate the
+        # updated Quest browser refuses (https-first falls back and dies).
+        self.http_port = port + 9 if hardware else None
         if runtime is None:
             from .paths import sim_dir
             base = sim_dir() or Path(__file__).resolve().parent
@@ -112,7 +116,8 @@ class BrowserBridge:
                 supplied = parse_qs(route.query).get('pair', [''])[0]
                 origin = request.headers.get('Origin', '')
                 host = request.headers.get('Host', '')
-                if not self.valid_pair(supplied) or origin != f'https://{host}':
+                allowed = {f'https://{host}'} | ({f'http://{host}'} if self.http_port else set())
+                if not self.valid_pair(supplied) or origin not in allowed:
                     return connection.respond(HTTPStatus.FORBIDDEN, 'Enter the six-digit pairing code shown in the local terminal')
             return None
         if route.path == '/pair-check':
@@ -243,8 +248,15 @@ class BrowserBridge:
             async with serve(self.handler, self.host, self.port, ssl=self.context(),
                              process_request=self.request, max_size=16384, max_queue=2,
                              compression=None, ping_timeout=5):
-                self.ready.set()
-                await self.stop_event.wait()
+                if self.http_port:
+                    async with serve(self.handler, self.host, self.http_port, ssl=None,
+                                     process_request=self.request, max_size=16384, max_queue=2,
+                                     compression=None, ping_timeout=5):
+                        self.ready.set()
+                        await self.stop_event.wait()
+                else:
+                    self.ready.set()
+                    await self.stop_event.wait()
         except Exception as exc:
             self.error = exc
             self.ready.set()

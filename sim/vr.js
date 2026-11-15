@@ -175,7 +175,7 @@ function renderStatus(){
 function connect(){
  if(pageLeaving||ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;
  if(reconnectTimer!==null){clearTimeout(reconnectTimer);reconnectTimer=null;}
- const socket=new WebSocket(`wss://${location.host}/${observing?'observe':desktopConsole?'console':'ws'}${pair?'?pair='+encodeURIComponent(pair):''}`);ws=socket;
+ const socket=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/${observing?'observe':desktopConsole?'console':'ws'}${pair?'?pair='+encodeURIComponent(pair):''}`);ws=socket;
  socket.onopen=()=>{if(ws!==socket)return;hardwareCalibration.reset();calibrationRequest=null;connected=true;receivedAt=0;pending=null;sessionId=uuid();transmit({action:'status'});renderStatus();};
  socket.onmessage=e=>{if(ws!==socket)return;const first=receivedAt===0,wasHardware=hardware(),wasInteraction=telemetry.input?.interaction_mode;telemetry=JSON.parse(e.data);if(first)lastVrAction=telemetry.control?.last_action?.id||null;connectionBackend=telemetry.control?.backend||connectionBackend;receivedAt=performance.now();connectionIssue='';reconnectDelay=800;$('#pair-form').hidden=true;renderStatus();if(wasHardware!==hardware()||wasInteraction!==telemetry.input?.interaction_mode)updateView();};
  socket.onclose=e=>{if(ws!==socket)return;connected=false;pending=null;$('#pair-form').hidden=!needsPairing()||e.code===1008;connectionIssue=e.code===1008?'另一个浏览器占用了控制连接，请关闭那个页面。':needsPairing()?'真机连接中断：请检查配对码、网络及本地服务。':'连接中断，正在重连。请检查 USB 连接及仿真窗口是否仍打开；仿真无需密码。';renderStatus();

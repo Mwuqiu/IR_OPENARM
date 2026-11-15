@@ -14,8 +14,9 @@ from websockets.asyncio.client import connect
 
 
 class QuestWebXR:
-    def __init__(self, port, pairing_code, serial=None, debug_port=9223):
+    def __init__(self, port, pairing_code, serial=None, debug_port=9223, tunnel_port=None):
         self.port=port;self.pairing_code=pairing_code;self.serial=serial;self.debug_port=debug_port
+        self.tunnel_port=tunnel_port or port+9
 
     async def adb(self,*args):
         # The Developer Hub app was renamed (Quest -> VR); accept either bundle.
@@ -51,16 +52,19 @@ class QuestWebXR:
                 await asyncio.sleep(.25)
                 targets=await self.http('/json/list')
                 found=next((t for t in targets if t.get('type')=='page'
-                            and urllib.parse.urlsplit(t.get('url','')).netloc==f'127.0.0.1:{self.port}'),None)
+                            and urllib.parse.urlsplit(t.get('url','')).netloc==f'127.0.0.1:{self.tunnel_port}'),None)
                 if found is not None:return found
             raise RuntimeError('Quest 未能打开采集页（浏览器无响应或未授权调试）。')
 
     async def start(self):
         await self.adb('reverse',f'tcp:{self.port}',f'tcp:{self.port}')
+        if self.tunnel_port and self.tunnel_port!=self.port:
+            await self.adb('reverse',f'tcp:{self.tunnel_port}',f'tcp:{self.tunnel_port}')
         await self.adb('forward',f'tcp:{self.debug_port}','localabstract:chrome_devtools_remote')
-        url=f'https://127.0.0.1:{self.port}/?input=1#pair={self.pairing_code}'
+        scheme='https' if self.tunnel_port==self.port else 'http'
+        url=f'{scheme}://127.0.0.1:{self.tunnel_port}/?input=1#pair={self.pairing_code}'
         targets=await self.http('/json/list')
-        target=next((t for t in targets if t.get('type')=='page' and urllib.parse.urlsplit(t.get('url','')).netloc==f'127.0.0.1:{self.port}'),None)
+        target=next((t for t in targets if t.get('type')=='page' and urllib.parse.urlsplit(t.get('url','')).netloc==f'127.0.0.1:{self.tunnel_port}'),None)
         if target is None:
             target=await self.open_page(url)
         async with connect(target['webSocketDebuggerUrl'],proxy=None,open_timeout=4) as ws:
