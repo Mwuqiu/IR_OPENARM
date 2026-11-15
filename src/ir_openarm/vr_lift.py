@@ -114,10 +114,42 @@ class VRLift:
         self.support = 0.           # learned gravity-support torque (Nm)
         self.speed_warning = False
         self.torque_warning = False
+        self.missing_since = None
+        self.lost = False
         self.message = ''
 
     # ---- feedback -------------------------------------------------------
-    def read(self, expected, validate_motion=True):
+    LOSS_S = .4
+
+    def read(self, expected, validate_motion=True, tolerate=False):
+        try:
+            row = self._read_checked(expected)
+        except RuntimeError as exc:
+            if not (tolerate and self.row is not None):
+                raise
+            # The lift is on its own bus and must not take the arms down with it:
+            # carry the last row, stop commanding after LOSS_S, keep trying.
+            now = time.monotonic()
+            self.missing_since = self.missing_since or now
+            if now - self.missing_since > self.LOSS_S and not self.lost:
+                self.lost = True
+                self.state = 'lost'
+                self.message = f'升降反馈丢失（{exc}）：已停止下发，恢复后自动在当前高度保持'
+            return self.row
+        self.missing_since = None
+        was_lost, self.lost = self.lost, False
+        if was_lost:
+            # The platform may have moved by several turns while blind, which
+            # the single-step wrap unwrapper cannot follow: re-anchor the
+            # unwrapped position at the new reading and hold THERE.
+            self.row = None
+        out = self._accept(row, expected, validate_motion)
+        if was_lost:
+            self.capture()
+            self.message = '升降反馈恢复，已在当前高度保持'
+        return out
+
+    def _read_checked(self, expected):
         row = self.bus.status(self.id, timeout=.025)
         if row is None:
             raise RuntimeError('升降 ID1 无反馈')
@@ -128,6 +160,9 @@ class VRLift:
             raise RuntimeError('升降 ID1 反馈非有限值')
         if not 0 <= time.monotonic() - row['feedback_monotonic_s'] <= self.s['max_feedback_age_s']:
             raise RuntimeError('升降 ID1 反馈过期')
+        return row
+
+    def _accept(self, row, expected, validate_motion):
         if self.row is not None:
             self.position += wrap_delta(row['angle_rad'] - self.row['angle_rad'])
         else:
@@ -189,6 +224,10 @@ class VRLift:
     def prepare(self, now, dt, allowed):
         """Return (cmd, row) for this cycle. cmd = (id, kp, kd, q, dq, tau)."""
         s, row = self.s, self.row
+        if self.lost:
+            return None, {**row, 'state': 'lost', 'request': self.request, 'allowed': allowed,
+                          'position_rad': self.position, 'target_velocity_rad_s': 0., 'kp': 0.,
+                          'target_rad': row['angle_rad'], 'feedforward_nm': 0., 'estimated_torque_nm': 0.}
         q, dq = row['angle_rad'], row['velocity_rad_s']
         limit = .95 * s['torque_estimate_limit_nm']
         fresh = now - self.request_time <= s['input_timeout_s']

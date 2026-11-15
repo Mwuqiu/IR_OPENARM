@@ -40,6 +40,9 @@ class HardwareTests(unittest.TestCase):
         now=time.monotonic();b.last_tick=now-1/30
         with contextlib.redirect_stdout(io.StringIO()):b.cycle([(p,now) for p in packets],now,interrupt)
 
+    def lose_feedback_long_ago(self,b,side='right'):
+        b.feedback_miss[side]=time.monotonic()-b.config.get('feedback_loss_s',.4)-1
+
     def assert_disabled(self,b,confirmed=True):
         self.assertFalse(b.enabled)
         self.assertEqual(b.disable_confirmed,confirmed)
@@ -61,13 +64,13 @@ class HardwareTests(unittest.TestCase):
 
     def test_feedback_loss_still_disables_without_fallback(self):
         b=self.enabled()
-        b.sessions['right'].bus.offline=7
+        b.sessions['right'].bus.offline=7;self.lose_feedback_long_ago(b)
         self.cycle(b)
         self.assert_disabled(b,confirmed=False);self.assertIn('J7',b.fault)
 
     def test_feedback_loss_disables_even_with_gravity_fallback(self):
         b=self.enabled();b.gravity_fallback=True
-        b.sessions['right'].bus.offline=7
+        b.sessions['right'].bus.offline=7;self.lose_feedback_long_ago(b)
         self.cycle(b)
         self.assertFalse(b.enabled);self.assertIn('J7',b.fault);self.assertIsNone(b.soft_fault)
 
@@ -164,16 +167,16 @@ class HardwareTests(unittest.TestCase):
         self.assertGreater(count,0);self.assertLess(count,14)
 
     def test_right_feedback_loss_sends_no_left_frame(self):
-        b=self.enabled();b.sessions['right'].bus.offline=7
+        b=self.enabled();b.sessions['right'].bus.offline=7;self.lose_feedback_long_ago(b)
         self.cycle(b)
         self.assert_disabled(b,confirmed=False);self.assertTrue(b.fault)
         self.assertTrue(all(not s.bus.commands for s in b.sessions.values()))
 
     def test_feedback_loss_disables_peer_and_reports_unconfirmed(self):
-        b=self.enabled();b.sessions['right'].bus.offline=7
+        b=self.enabled();b.sessions['right'].bus.offline=7;self.lose_feedback_long_ago(b)
         self.cycle(b)
         self.assert_disabled(b,confirmed=False);self.assertTrue(b.fault)
-        self.assertIn('right: J7: no fresh feedback',b.fault)
+        self.assertIn('right: 反馈连续丢失',b.fault);self.assertIn('J7: no fresh feedback',b.fault)
         self.assertTrue(all(not s.bus.commands for s in b.sessions.values()))
 
     def test_gravity_keeps_warning_and_speed_observation_policy(self):
@@ -265,10 +268,30 @@ class HardwareTests(unittest.TestCase):
         _,rows=b.position_frame('right',now+b.config['ramp_s'],1/30)
         self.assertAlmostEqual(rows['2']['feedforward_scale'],1.)
 
-    def test_control_deadline_fault_stops_both(self):
+    def test_control_cycle_gap_is_recorded_and_never_disables(self):
         b=self.enabled();b.last_tick=time.monotonic()-1
         b.cycle([])
-        self.assert_disabled(b);self.assertIn('deadline',b.fault)
+        self.assertTrue(b.enabled);self.assertIsNone(b.fault)
+        self.assertIn('cycle_gap',[e['kind'] for e in b.events])
+
+    def test_sustained_feedback_loss_disables_in_real_time_without_injected_clock(self):
+        b=self.enabled();b.sessions['right'].bus.offline=7
+        window=b.config.get('feedback_loss_s',.4)
+        start=time.monotonic();cycles=0
+        while b.enabled and time.monotonic()-start<window+1.:
+            self.cycle(b);cycles+=1;time.sleep(.02)
+        self.assertFalse(b.enabled,'sustained feedback loss must disable')
+        self.assertGreater(cycles,3)                         # it carried the frame first
+        self.assertGreaterEqual(time.monotonic()-start,window)   # and not before the window
+
+    def test_short_feedback_gap_is_carried_not_disabled(self):
+        b=self.enabled();b.sessions['right'].bus.offline=7
+        self.cycle(b)
+        self.assertTrue(b.enabled);self.assertIsNone(b.fault)
+        self.assertIn('feedback_carried',[e['kind'] for e in b.events])
+        b.sessions['right'].bus.offline=None
+        self.cycle(b)
+        self.assertTrue(b.enabled);self.assertNotIn('right',b.feedback_miss)
 
     def test_web_enable_handoff_uses_fresh_clock_and_discards_queued_motion(self):
         b=self.create();b.authorize();clock=[time.monotonic()]
@@ -349,7 +372,7 @@ class HardwareTests(unittest.TestCase):
 
     def test_timeout_does_not_mask_feedback_fault(self):
         b=self.ready_at_settle_deadline()
-        b.sessions['right'].bus.offline=7
+        b.sessions['right'].bus.offline=7;self.lose_feedback_long_ago(b)
         self.cycle(b)
         self.assert_disabled(b,confirmed=False);self.assertTrue(b.fault)
         self.assertTrue(all(not s.bus.commands for s in b.sessions.values()))

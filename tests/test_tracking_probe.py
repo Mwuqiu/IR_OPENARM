@@ -134,5 +134,7 @@ class ProbeTests(unittest.TestCase):
         import time
         now=time.monotonic();b.last_tick=now-1/30
         b.cycle([],now,target_provider=too_fast)
-        helper.assert_disabled(b)
-        self.assertIn('velocity',b.fault)
+        # Clamp-at-limit: the target velocity saturates at the configured cap.
+        self.assertTrue(b.enabled);self.assertIsNone(b.fault)
+        sent=b.last_rows['left']['1']['target_velocity_rad_s']
+        self.assertLessEqual(abs(sent),b.config['target_speed_rad_s']+1e-9)

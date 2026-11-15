@@ -79,7 +79,7 @@ class GravityDragSession(IdentificationSession):
             row, spec = frame[i], self.model[i]
             if row['state_code'] != 1:
                 raise RuntimeError(f'J{i}: unexpected motor state')
-            if now-row['feedback_monotonic_s'] > self.config['max_feedback_age_s']:
+            if not row.get('carried') and now-row['feedback_monotonic_s'] > self.config['max_feedback_age_s']:
                 raise RuntimeError(f'J{i}: feedback became stale before command')
             values=[row['q_rad'],row['dq_rad_s'],row['torque_feedback_nm'],g[i],scale]
             if not all(math.isfinite(v) for v in values):
@@ -88,8 +88,11 @@ class GravityDragSession(IdentificationSession):
             ff=(scale/self.config['gravity_scale'])*joint_scale*g[i]
             damping=-self.kd[i]*row['dq_rad_s']
             cap=self.config['torque_limit_nm'][i-1]
-            if abs(ff)>cap or abs(ff+damping)>cap:
-                raise RuntimeError(f'J{i}: predicted torque/ff exceeds {cap}Nm')
+            # Clamp-at-limit: scale feedforward+damping so the prediction sits
+            # at the cap instead of refusing the whole frame.
+            peak=max(abs(ff),abs(ff+damping))
+            if peak>cap:
+                ff*=cap/peak;damping*=cap/peak
             # q_des=0 is inert because kp is EXACTLY zero. This avoids encoding
             # out-of-range multi-turn q in an irrelevant position field.
             pending.append((i,0.,self.kd[i],0.,ff/spec.direction))

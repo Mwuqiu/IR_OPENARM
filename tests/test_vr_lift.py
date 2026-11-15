@@ -337,13 +337,20 @@ class BackendTests(unittest.TestCase):
         self.assertTrue(b.disable('test'))
         self.assertFalse(plant.enabled)
         self.assertIn(1, plant.disables)
+        # Lift feedback loss is on its own bus: the ARMS keep running, the lift
+        # stops being commanded after the window and resumes holding on return.
         b, plant = self.enabled()
         plant.offline = True
+        b.lift.missing_since = time.monotonic() - b.lift.LOSS_S - 1
         self.cycle(b, plant)
-        self.assertFalse(b.enabled)
-        self.assertIn('升降', b.fault)
-        self.assertFalse(plant.enabled)
-        self.assertTrue(all(not s.bus.enabled for s in b.sessions.values()))
+        self.assertTrue(b.enabled)
+        self.assertIsNone(b.fault)
+        self.assertTrue(b.lift.lost)
+        self.assertTrue(all(s.bus.enabled for s in b.sessions.values()))
+        plant.offline = False
+        self.cycle(b, plant)
+        self.assertFalse(b.lift.lost)
+        self.assertEqual(b.lift.state, 'hold')
 
 
 if __name__ == '__main__':

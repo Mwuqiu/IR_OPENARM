@@ -146,14 +146,23 @@ class GripperTests(unittest.TestCase):
         self.assertTrue(b.fault)
         self.assertTrue(all(not s.bus.enabled for s in b.sessions.values()))
 
-    def test_gripper_feedback_loss_stops_peer_and_cannot_claim_confirmation(self):
+    def test_gripper_feedback_loss_never_takes_the_arms_down(self):
         b = self.enabled()
         b.sessions['right'].bus.offline = 8
+        b.grippers.missing['right'] = time.monotonic() - b.grippers.loss_s - 1
         hw.HardwareTests().cycle(b)
-        self.assertFalse(b.enabled)
-        self.assertFalse(b.disable_confirmed)
-        self.assertTrue(b.fault)
-        self.assertTrue(all(not s.bus.enabled for s in b.sessions.values()))
+        # The arms keep running; only that gripper stops being commanded.
+        self.assertTrue(b.enabled);self.assertIsNone(b.fault)
+        self.assertTrue(b.grippers.lost['right']);self.assertFalse(b.grippers.lost['left'])
+        self.assertIn('gripper_feedback_lost',[e['kind'] for e in b.events])
+        b.sessions['right'].bus.commands.clear()
+        hw.HardwareTests().cycle(b)
+        self.assertTrue(all(c[0][0]!=8 for c in b.sessions['right'].bus.commands))
+        # Recovery re-captures the target at the live angle (no stale replay).
+        b.sessions['right'].bus.offline = None
+        hw.HardwareTests().cycle(b)
+        self.assertFalse(b.grippers.lost['right'])
+        self.assertAlmostEqual(b.grippers.targets['right'],b.grippers.rows['right']['angle_rad'],places=6)
 
     def test_gripper_torque_budget_warns_without_disabling(self):
         b=self.enabled();g=b.grippers

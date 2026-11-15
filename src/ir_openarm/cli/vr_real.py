@@ -172,13 +172,19 @@ def main():
         confirmed,shutdown=threading.Event(),threading.Event()
         if args.authorized:confirmed.set()
         def local_input():
+            # Only an explicit Enter exits (and disables). A closed/EOF stdin after
+            # the arms are enabled must NOT drop them: stop listening and keep
+            # running (Ctrl+C / the web disable button remain). Before enabling,
+            # EOF just cancels the start -- nothing is energised yet.
             try:
                 if not args.authorized:
                     if input().strip():shutdown.set();return
                     confirmed.set()
                 input()
-            except EOFError:pass
-            finally:shutdown.set()
+            except EOFError:
+                if not confirmed.is_set():shutdown.set()
+                return
+            shutdown.set()
         threading.Thread(target=local_input,daemon=True).start()
         countdown=None
         last_n=None

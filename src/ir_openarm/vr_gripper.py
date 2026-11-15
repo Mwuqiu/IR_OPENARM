@@ -54,6 +54,12 @@ class VRGrippers:
         self.contact_hold={side:False for side in SIDES}
         self.feedback_over_budget={side:False for side in SIDES}
         self.settings=dict(DEFAULTS)
+        self.missing={}                       # side -> monotonic time feedback first went missing
+        self.lost={side:False for side in SIDES}
+        self.carried={side:False for side in SIDES}
+        self.warnings={side:{} for side in SIDES}
+        self.loss_s=.4
+        self.on_event=None
 
     def preflight(self):
         for side,s in self.sessions.items():
@@ -65,9 +71,30 @@ class VRGrippers:
             self.read_side(side,0)
         self.capture()
 
-    def read_side(self,side,expected,validate_motion=True):
+    def event(self,kind,**kw):
+        if self.on_event:self.on_event(kind,**kw)
+
+    def read_side(self,side,expected,validate_motion=True,tolerate=False):
         try:row=checked_feedback(self.sessions[side].bus,expected)
-        except RuntimeError as exc:raise RuntimeError(f'{side}: {exc}') from exc
+        except RuntimeError as exc:
+            if not (tolerate and side in self.rows):raise RuntimeError(f'{side}: {exc}') from exc
+            # Clamp-at-limit: the gripper is auxiliary and does not justify
+            # dropping the arms. Carry the last row; after loss_s stop commanding
+            # this gripper (its motor keeps its last MIT frame) and report.
+            now=time.monotonic();since=self.missing.setdefault(side,now)
+            self.carried[side]=True
+            if now-since>self.loss_s and not self.lost[side]:
+                self.lost[side]=True
+                self.event('gripper_feedback_lost',side=side,missing_s=now-since,error=str(exc))
+            return self.rows[side]
+        self.carried[side]=False
+        self.missing.pop(side,None)
+        if self.lost[side]:
+            self.lost[side]=False
+            self.rows[side]=row
+            self.targets[side]=row['angle_rad'];self.velocity[side]=0.   # re-capture, no stale target
+            self.armed[side]=False;self.activated[side]=False;self.paused[side]=None
+            self.event('gripper_feedback_restored',side=side)
         if not validate_motion:
             # Disable acknowledgement checks fresh feedback and state only.
             # A coasting motor outside the working interval can still be off.
@@ -75,8 +102,10 @@ class VRGrippers:
             return row
         cal=self.calibration['arms'][side]
         lo,hi=sorted((cal['open_rad'],cal['closed_rad']))
-        if not lo-.02<=row['angle_rad']<=hi+.02:raise RuntimeError(f'{side}: ID8 outside taught range')
-        if abs(row['velocity_rad_s'])>.5:raise RuntimeError(f'{side}: ID8 speed exceeded')
+        # Range and speed are observations (targets are clamped into the taught
+        # interval and the torque budget bounds the effort), never a stop.
+        self.warnings[side]={'outside_taught_range':not lo-.02<=row['angle_rad']<=hi+.02,
+                             'overspeed':abs(row['velocity_rad_s'])>.5}
         self.feedback_over_budget[side]=abs(row['torque_feedback_nm'])>self.settings['torque_limit_nm']+.2
         if self.feedback_over_budget[side]:
             limit=self.settings['torque_limit_nm']+.2
@@ -97,6 +126,11 @@ class VRGrippers:
     def prepare(self,side,mode,arm,dt,ramp):
         c=self.settings;row=self.rows[side];q=row['angle_rad']
         old=self.targets[side]
+        if self.lost[side] or self.carried[side]:
+            # No fresh feedback this cycle: do not compute from stale data.
+            return None,{**row,'target_rad':old,'target_velocity_rad_s':0.,'feedback_lost':self.lost[side],
+                         'carried':True,'torque_saturated':False,'feedback_over_budget':False,
+                         'pause':self.paused[side],'closing_obstruction_hold':self.contact_hold[side]}
         goal=old
         valid=mode=='vr' and arm.get('trigger_input_valid',arm['engaged'])
         trigger=arm.get('trigger_value',arm['grip_target']) if valid else None
@@ -169,7 +203,8 @@ class VRGrippers:
             'kp':kp,'kd':kd,'feedforward_nm':tau,'command_estimate_nm':predicted,'input_armed':self.armed[side],
             'torque_saturated':abs(tau)>1e-9,'requested_estimate_nm':predicted-tau,
             'torque_limit_nm':c['torque_limit_nm'],'feedback_over_budget':self.feedback_over_budget[side],
-            'pause':self.paused[side],'closing_obstruction_hold':self.contact_hold[side]}
+            'pause':self.paused[side],'closing_obstruction_hold':self.contact_hold[side],
+            'warnings':self.warnings[side]}
 
     def status(self,enabled):
         return {side:{'enabled':enabled,'angle_rad':row['angle_rad'],'target_rad':self.targets.get(side),

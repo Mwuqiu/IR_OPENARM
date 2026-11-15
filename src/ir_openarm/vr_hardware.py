@@ -23,6 +23,10 @@ class HardwareStop(RuntimeError):
     pass
 
 
+class FeedbackLost(RuntimeError):
+    """Arm feedback missing longer than feedback_loss_s: the only latched disable."""
+
+
 class PositionFault(RuntimeError):
     """A position-mode guard (tracking error, command jump, overspeed in
     position mode, IK/command validity) with every motor still reporting
@@ -104,6 +108,8 @@ class DualHardwareVR:
         self.fault=None
         self.motion_inhibit=None
         self.speed_pauses={}
+        self.feedback_miss={}
+        self._soft_last=-9.
         self._overspeed_last={}
         self.enabled=False
         self.disable_confirmed=False
@@ -154,21 +160,39 @@ class DualHardwareVR:
         mujoco.mj_forward(self.sim.model,self.sim.data)
 
     def read(self,expected):
+        """Clamp-at-limit read: a missing/stale/odd frame is CARRIED (last good
+        frame, flagged) while the motors keep executing their last command.
+        Only arm feedback absent for feedback_loss_s disables (nothing can be
+        computed or verified without it). Enable/disable/preflight reads stay
+        strict."""
+        tolerate=expected==1 and self.enabled and bool(self.frames)
+        now=time.monotonic();limit=self.config.get('feedback_loss_s',.4)
         frames={}
         for side in SIDES:
-            try:frames[side]=self.sessions[side].read_frame(expected)
+            try:
+                frames[side]=self.sessions[side].read_frame(expected)
+                self.feedback_miss.pop(side,None)
             except (RuntimeError,ValueError) as exc:
-                raise RuntimeError(f'{side}: {exc}') from exc
+                if not tolerate or side not in self.frames:raise RuntimeError(f'{side}: {exc}') from exc
+                since=self.feedback_miss.setdefault(side,now)
+                if now-since>limit:
+                    raise FeedbackLost(f'{side}: 反馈连续丢失 {now-since:.2f}s（>{limit:g}s）：{exc}') from exc
+                frames[side]={i:dict(r,carried=True) for i,r in self.frames[side].items()}
+                if now-self._overspeed_last.get((side,'fb'),-9)>1:
+                    self._overspeed_last[(side,'fb')]=now
+                    self.event('feedback_carried',side=side,missing_s=now-since,error=str(exc))
         if self.grippers:
-            for side in SIDES:self.grippers.read_side(side,expected)
-        if self.lift:self.lift.read(expected)
+            for side in SIDES:self.grippers.read_side(side,expected,tolerate=tolerate)
+        if self.lift:self.lift.read(expected,tolerate=tolerate)
         self.synchronize(frames)
         return frames
 
     def preflight(self):
         frames={side:self.sessions[side].preflight() for side in SIDES}
         self.synchronize(frames)
-        if self.grippers:self.grippers.preflight()
+        if self.grippers:
+            self.grippers.preflight()
+            self.grippers.on_event=self.event
         if self.lift:self.lift.preflight()
         self.sim.release()
         self.disable_confirmed=True
@@ -372,8 +396,10 @@ class DualHardwareVR:
                     else:i,kp,kd,q,dq,tau=cmd
                     self.sessions[side].bus.control_mit(i,kp,kd,q,dq=dq,tau=tau)
             if self.lift:
-                i,kp,kd,q,dq,tau=self.lift.prepare(now,1/self.config['requested_hz'],False)[0]
-                self.lift.bus.control_mit(i,kp,kd,q,dq=dq,tau=tau)
+                lift_cmd=self.lift.prepare(now,1/self.config['requested_hz'],False)[0]
+                if lift_cmd is not None:
+                    i,kp,kd,q,dq,tau=lift_cmd
+                    self.lift.bus.control_mit(i,kp,kd,q,dq=dq,tau=tau)
         except HardwareStop:
             self.disable('web disable')
             return True
@@ -381,8 +407,11 @@ class DualHardwareVR:
             self.event('hold_fallback_failed',cause=reason,error=f'{type(exc).__name__}: {exc}')
             return False
         self.last_action={'id':None,'action':'hold','ok':False,'message':self.motion_inhibit['message']}
-        self.event('hold_fallback',cause=reason,message=self.motion_inhibit['message'])
-        print(self.motion_inhibit['message'],flush=True)
+        # A persistent cause re-enters every cycle: report once per second.
+        if now-self._soft_last>1.:
+            self._soft_last=now
+            self.event('hold_fallback',cause=reason,message=self.motion_inhibit['message'])
+            print(self.motion_inhibit['message'],flush=True)
         return True
 
     def connection_lost(self,reason='connection lost'):
@@ -409,7 +438,8 @@ class DualHardwareVR:
             q=float(a['command'][i-1]);v=float(a['velocity'][i-1])
             values=[q,v,g[i],row['q_rad'],row['dq_rad_s'],row['torque_feedback_nm'],row['feedback_monotonic_s']]
             if not all(math.isfinite(x) for x in values):raise RuntimeError(f'{side} J{i}: invalid frame')
-            if row['state_code']!=1 or time.monotonic()-row['feedback_monotonic_s']>s.config['max_feedback_age_s']:
+            fresh=row.get('carried') or time.monotonic()-row['feedback_monotonic_s']<=s.config['max_feedback_age_s']
+            if row['state_code']!=1 or not fresh:
                 raise RuntimeError(f'{side} J{i}: invalid/stale motor state')
             # Hold may capture an out-of-workspace measured pose. It never
             # commands a return or allows further positional travel outside it.
@@ -418,8 +448,7 @@ class DualHardwareVR:
                 if self.sim.mode=='moving_ready':margin=0. # zero-to-ready may start on the stop
                 if self.transition:
                     initial=self.transition['before'][side][i-1]
-                    if q<min(spec.lower_rad,initial)-1e-9 or q>max(spec.upper_rad,initial)+1e-9:
-                        raise RuntimeError(f'{side} J{i}: transition outside working interval')
+                    q=float(np.clip(q,min(spec.lower_rad,initial),max(spec.upper_rad,initial)))
                 elif not (self.sim.mode=='vr'
                           and min(spec.lower_rad+margin,self.previous[side][i-1])-1e-10<=q
                           <=max(spec.upper_rad-margin,self.previous[side][i-1])+1e-10):
@@ -427,9 +456,7 @@ class DualHardwareVR:
                     if self.sim.mode=='vr':   # clamp at the limit, keep running
                         lo=min(lo,self.previous[side][i-1]);hi=max(hi,self.previous[side][i-1])
                     q=float(np.clip(q,lo,hi))
-            motor_q=spec.joint_to_motor(q)
-            if abs(motor_q)>12.5 or abs(v)>self.config['target_speed_rad_s']+1e-9:
-                raise RuntimeError(f'{side} J{i}: motor field/target velocity outside bounds')
+            v=float(np.clip(v,-self.config['target_speed_rad_s'],self.config['target_speed_rad_s']))
             # Clamp-at-limit policy (operator, 2026-11-15): rate-limit the
             # step, leash the tracking error to its limit around the MEASURED
             # pose, and record overspeed -- instead of tripping to a stop.
@@ -445,7 +472,7 @@ class DualHardwareVR:
             speed_limit=self.config['actual_speed_limit_rad_s']
             if side in self.speed_pauses:speed_limit=self.config.get('hard_actual_speed_limit_rad_s',speed_limit)
             overspeed=abs(row['dq_rad_s'])>speed_limit
-            motor_q=spec.joint_to_motor(q)   # re-encode AFTER the clamps
+            motor_q=float(np.clip(spec.joint_to_motor(q),-12.5,12.5))   # re-encode AFTER the clamps
             kp=float(self.config['kp'][i-1])*stiffness
             kd=float(self.config['kd'][i-1])
             # Blend when switching out of gravity drag; no instantaneous
@@ -493,7 +520,10 @@ class DualHardwareVR:
     def reject_invalid_vr_commands(self):
         if self.sim.mode!='vr':return
         for side,a in self.sim.arms.items():
-            if not np.isfinite(a['command']).all():raise PositionFault(f'{side}: non-finite VR command')
+            bad=~np.isfinite(a['command'])
+            if bad.any():
+                a['command']=np.where(bad,self.previous[side],a['command'])
+                self.event('nonfinite_command_replaced',side=side,joints=[int(i)+1 for i in np.flatnonzero(bad)])
             s=self.sessions[side]
             for i in IDS:
                 lo=min(s.model[i].lower_rad+s.safety.limit_margin_rad,self.previous[side][i-1])
@@ -513,7 +543,11 @@ class DualHardwareVR:
                         break
                 return
             if self.enabled and self.last_tick is not None and now-self.last_tick>self.config['max_cycle_s']:
-                raise RuntimeError('hardware control-cycle deadline missed')
+                # Host hiccup. The motors keep their last command and dt below is
+                # clamped; fresh feedback is read this cycle. Record, never disable.
+                if now-self._overspeed_last.get(('host','gap'),-9)>1:
+                    self._overspeed_last[('host','gap')]=now
+                    self.event('cycle_gap',gap_s=now-self.last_tick)
             period=1/self.config['requested_hz'] if self.last_tick is None else now-self.last_tick
             dt=min(max(period,.001),.05)
             self.last_tick=now
@@ -631,7 +665,8 @@ class DualHardwareVR:
                 else:pending[side],rows[side]=self.position_frame(side,now,dt)
                 if self.grippers:
                     cmd,row=self.grippers.prepare(side,self.sim.mode,self.sim.arms[side],dt,self.ramp(now,self.enable_time))
-                    pending[side].append(cmd);rows[side]['8']=row
+                    if cmd is not None:pending[side].append(cmd)
+                    rows[side]['8']=row
             lift_cmd=None
             if self.lift:
                 # Moves only in plain hold/vr; during pose transitions, gravity
@@ -639,23 +674,23 @@ class DualHardwareVR:
                 allowed=(self.sim.mode in ('hold','vr') and self.transition is None
                          and not self.motion_inhibit)
                 lift_cmd,self.lift_row=self.lift.prepare(now,dt,allowed)
-            if time.monotonic()-now>self.config['max_cycle_s']:raise RuntimeError('hardware frame validation deadline missed')
             validate_done=time.monotonic()
+            if validate_done-now>self.config['max_cycle_s']:
+                # Inputs are older than the budget: skip this cycle's writes
+                # (motors keep the previous command) and recompute next cycle.
+                self.event('frame_skipped',elapsed_s=validate_done-now)
+                return
             # Interrupt also checked between CAN writes, with only this thread
             # owning the bus. Partial writes still enter full dual cleanup.
             for side in SIDES:
                 for cmd in pending[side]:
                     if interrupt():raise HardwareStop('web disable')
-                    if time.monotonic()-now>self.config['max_cycle_s']:
-                        raise RuntimeError('hardware command deadline missed')
                     if len(cmd)==5:
                         i,kp,kd,q,tau=cmd;dq=0.
                     else:i,kp,kd,q,dq,tau=cmd
                     self.sessions[side].bus.control_mit(i,kp,kd,q,dq=dq,tau=tau)
             if lift_cmd is not None:
                 if interrupt():raise HardwareStop('web disable')
-                if time.monotonic()-now>self.config['max_cycle_s']:
-                    raise RuntimeError('hardware command deadline missed')
                 i,kp,kd,q,dq,tau=lift_cmd
                 self.lift.bus.control_mit(i,kp,kd,q,dq=dq,tau=tau)
             self.previous={side:a['command'].copy() for side,a in self.sim.arms.items()}
@@ -688,8 +723,12 @@ class DualHardwareVR:
                 teleop={side:{'engaged':a['engaged'],'tcp_error_m':a['error_m'],'rotation_error_rad':a['error_rad']} for side,a in self.sim.arms.items()})
         except HardwareStop:
             self.disable('web disable')
-        except PositionFault as exc:
-            if not self.soften(f'{exc}',now):
+        except FeedbackLost as exc:
+            self.disable(f'FeedbackLost: {exc}',fault=True)
+        except Exception as exc:
+            # Unforeseen/guard exceptions: freeze in place and keep supporting.
+            # Disable only when even the hold frame cannot be written.
+            if not self.soften(f'{type(exc).__name__}: {exc}',now):
                 self.disable(f'{type(exc).__name__}: {exc}',fault=True)
         except BaseException as exc:
             self.disable(f'{type(exc).__name__}: {exc}',fault=True)
