@@ -50,6 +50,7 @@ ir-openarm-teach-vr-grippers = "ir_openarm.cli.teach_vr_grippers:cli_main"
 ir-openarm-teach-mirror = "ir_openarm.cli.teach_mirror:cli_main"
 ir-openarm-motor-turns = "ir_openarm.cli.test_motor_turns:cli_main"
 ir-openarm-vr-real = "ir_openarm.cli.vr_real:cli_main"
+ir-openarm-lift-hold = "ir_openarm.cli.lift_hold:cli_main"
 ir-openarm-keyboard = "ir_openarm.cli.keyboard_teleop:cli_main"
 ir-openarm-watchdog = "ir_openarm.cli.watchdog:cli_main"
 
