@@ -214,6 +214,7 @@ class DualHardwareVR:
     ROUTE_ACCEL=.3          # rad/s^2
     ROUTE_PAUSE_S=1.5
     ROUTE_START_TOL=math.radians(3.)
+    ROUTE_APPROACH_MAX=math.radians(20.)   # larger start error: refuse, move by hand
 
     def load_route(self,route):
         """Taught route: phases of per-side joint paths, executed in order while
@@ -227,10 +228,15 @@ class DualHardwareVR:
             ds=np.abs(np.diff(q,axis=0)).max(axis=1)
             if ds.max()>math.radians(3.):raise ValueError('route has a gap larger than 3 degrees')
             grip=ph.get('grip',{'left':0,'right':0})
-            phases.append({'side':ph['side'],'q':q,'s':np.concatenate([[0.],np.cumsum(ds)]),'grip':{sd:int(grip[sd]) for sd in SIDES}})
+            phases.append(self._route_phase(ph['side'],q,grip))
         lift=route.get('lift_raw_angle_rad_at_teach')
         self.route={'name':route.get('name','route'),'phases':phases,'lift_raw':None if lift is None else float(lift),
                     'lift_tol':float(route.get('lift_tolerance_rad',.5))}
+
+    @staticmethod
+    def _route_phase(side,q,grip):
+        ds=np.abs(np.diff(q,axis=0)).max(axis=1)
+        return {'side':side,'q':q,'s':np.concatenate([[0.],np.cumsum(ds)]),'grip':{sd:int(grip[sd]) for sd in SIDES}}
 
     def route_start_error(self):
         """Per-side max joint error (rad) between the measured pose and the pose the
@@ -243,19 +249,25 @@ class DualHardwareVR:
         return out
 
     def start_route(self,now):
-        run={'phases':self.route['phases'],'index':0,'phase_start':now,'start':now,'range':{},'hold':{},'offset':{}}
+        approach=[]
+        first={}
+        for ph in self.route['phases']:first.setdefault(ph['side'],ph)
+        for side,ph in first.items():
+            meas=np.array([self.frames[side][i]['q_rad'] for i in IDS])
+            gap=float(np.max(np.abs(meas-ph['q'][0])))
+            if gap>math.radians(.5):
+                n=max(2,int(gap/math.radians(1.))+2)
+                q=np.stack([meas+(ph['q'][0]-meas)*k/(n-1) for k in range(n)])
+                approach.append(self._route_phase(side,q,ph['grip']))
+        run={'phases':approach+list(self.route['phases']),'index':0,'phase_start':now,'start':now,'range':{},'hold':{},'offset':{},
+             'approach':len(approach)}
         for side,a in self.sim.arms.items():
             run['hold'][side]=a['command'].copy()
             spec=self.sessions[side].model
             lo=np.array([spec[i].lower_rad for i in IDS]);hi=np.array([spec[i].upper_rad for i in IDS])
-            for ph in self.route['phases']:
+            for ph in run['phases']:
                 if ph['side']==side:lo=np.minimum(lo,ph['q'].min(axis=0));hi=np.maximum(hi,ph['q'].max(axis=0))
             run['range'][side]=(lo,hi)
-        first={}
-        for ph in self.route['phases']:
-            first.setdefault(ph['side'],ph)
-        for side,ph in first.items():
-            run['offset'][side]=run['hold'][side]-ph['q'][0]
         for ph in run['phases']:
             S=float(ph['s'][-1]);v=self.ROUTE_SPEED;a_=self.ROUTE_ACCEL
             if S<v*v/a_:v=math.sqrt(S*a_)           # triangular profile for short phases
@@ -316,7 +328,6 @@ class DualHardwareVR:
                 print(self.last_action['message'],flush=True)
                 return
             return self.advance_route(now)
-        first_of_side=next(i for i,p in enumerate(run['phases']) if p['side']==side)==run['index']
         for sd,a in self.sim.arms.items():
             a['velocity'][:]=0.
             a['command']=run['hold'][sd].copy()
@@ -328,8 +339,6 @@ class DualHardwareVR:
             u=0. if seg<=1e-12 else (sv-ph['s'][k])/seg
             q=ph['q'][k]+u*(ph['q'][k+1]-ph['q'][k])
             tangent=(ph['q'][k+1]-ph['q'][k])/seg if seg>1e-12 else np.zeros(7)
-            if first_of_side and side in run['offset']:
-                q=q+run['offset'][side]*max(0.,1.-sv/.1)   # blend the small start error away over 0.1 rad
             a['command']=q;a['velocity']=tangent*sd_
         self.sim.mode='moving_route'
 
@@ -485,9 +494,9 @@ class DualHardwareVR:
                         raise ValueError(f'升降高度与示教时不一致（电机角差 {d:.2f} rad，允许 {self.route["lift_tol"]:.2f}）：请先把升降调回示教高度')
                 err=self.route_start_error()
                 worst=max(err.values())
-                if worst>self.ROUTE_START_TOL:
+                if worst>self.ROUTE_APPROACH_MAX:
                     side=max(err,key=err.get)
-                    raise ValueError(f'{side} 臂不在示教起点（最大偏差 {math.degrees(worst):.1f}°，允许 {math.degrees(self.ROUTE_START_TOL):.0f}°）：请先手动回到初始姿态')
+                    raise ValueError(f'{side} 臂离示教起点太远（最大偏差 {math.degrees(worst):.1f}°，自动并入上限 {math.degrees(self.ROUTE_APPROACH_MAX):.0f}°）：请先手动回到初始姿态附近')
                 self.reset_targets()
                 self.start_route(now)
                 self.sim.mode='moving_route'

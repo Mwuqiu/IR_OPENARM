@@ -78,18 +78,33 @@ class RouteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             b.load_route({'schema': 1, 'phases': []})
 
-    def test_refuses_to_start_away_from_taught_start_pose(self):
+    def test_refuses_to_start_far_from_taught_start_pose(self):
         b = self.backend()
         r, _, _ = self.route(b)
         b.load_route(r)
         for i in IDS:
-            b.sessions['left'].bus.positions[i] += .2
+            b.sessions['left'].bus.positions[i] += .5        # ~29 deg, beyond the 20 deg approach limit
         self.tick(b, time.monotonic())                   # the next control cycle reads the new pose
         b.action('route', now=time.monotonic())
         self.assertFalse(b.last_action['ok'])
-        self.assertIn('不在示教起点', b.last_action['message'])
+        self.assertIn('离示教起点太远', b.last_action['message'])
         self.assertTrue(b.enabled)
         self.assertEqual(b.sim.mode, 'hold')
+
+    def test_small_start_error_is_approached_slowly_then_route_runs(self):
+        b = self.backend()
+        r, end_l, end_r = self.route(b)
+        b.load_route(r)
+        for i in IDS:
+            b.sessions['left'].bus.positions[i] += .15       # ~8.6 deg off the taught start
+        self.tick(b, time.monotonic())
+        log = self.run_route(b)
+        self.assertEqual(b.route_run, None)
+        self.assertTrue(b.last_action['ok'], b.last_action)
+        np.testing.assert_allclose(np.array(log[-1][1]['left']), end_l, atol=math.radians(.5))
+        peak = max(max(abs(np.array(b_[1]['left']) - np.array(a_[1]['left']))) / (b_[0] - a_[0])
+                   for a_, b_ in zip(log, log[1:]))
+        self.assertLessEqual(peak, b.ROUTE_SPEED * 1.1)
 
     def test_route_only_offered_in_hold_when_loaded(self):
         b = self.backend()
