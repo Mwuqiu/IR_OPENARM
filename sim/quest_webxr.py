@@ -39,13 +39,30 @@ class QuestWebXR:
             with opener.open(req,timeout=4) as response:return json.load(response)
         return await asyncio.to_thread(request)
 
+    async def open_page(self,url):
+        """Open the capture page. Newer Quest browsers removed DevTools
+        /json/new (HTTP 500); fall back to an Android VIEW intent and then
+        wait for the tab to appear in /json/list."""
+        try:
+            return await self.http('/json/new?'+urllib.parse.quote(url,safe=''),method='PUT')
+        except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError):
+            await self.adb('shell','am','start','-a','android.intent.action.VIEW','-d',url)
+            for _ in range(20):
+                await asyncio.sleep(.25)
+                targets=await self.http('/json/list')
+                found=next((t for t in targets if t.get('type')=='page'
+                            and urllib.parse.urlsplit(t.get('url','')).netloc==f'127.0.0.1:{self.port}'),None)
+                if found is not None:return found
+            raise RuntimeError('Quest 未能打开采集页（浏览器无响应或未授权调试）。')
+
     async def start(self):
         await self.adb('reverse',f'tcp:{self.port}',f'tcp:{self.port}')
         await self.adb('forward',f'tcp:{self.debug_port}','localabstract:chrome_devtools_remote')
         url=f'https://127.0.0.1:{self.port}/?input=1#pair={self.pairing_code}'
         targets=await self.http('/json/list')
         target=next((t for t in targets if t.get('type')=='page' and urllib.parse.urlsplit(t.get('url','')).netloc==f'127.0.0.1:{self.port}'),None)
-        if target is None:target=await self.http('/json/new?'+urllib.parse.quote(url,safe=''),method='PUT')
+        if target is None:
+            target=await self.open_page(url)
         async with connect(target['webSocketDebuggerUrl'],proxy=None,open_timeout=4) as ws:
             sequence=0
             async def call(method,params):
