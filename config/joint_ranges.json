@@ -1,55 +1,48 @@
 {
-  "timestamp": 1792075754.868636,
-  "note": "示教镜像实测关节活动范围（关节坐标，失能只读） | J2已移除，改用官方限位",
+  "timestamp": 1794724037.7697742,
+  "note": "手动示教实测关节活动范围（电机坐标系，失能只读）",
   "joints": {
     "1": {
-      "min_rad": -1.754597,
-      "max_rad": 1.188487,
-      "min_deg": -100.53,
-      "max_deg": 68.1
+      "min_deg": -201.27,
+      "max_deg": 78.74,
+      "min_rad": -3.512818,
+      "max_rad": 1.374266
+    },
+    "2": {
+      "min_deg": -188.287,
+      "max_deg": 12.36,
+      "min_rad": -3.286221,
+      "max_rad": 0.215724
     },
     "3": {
-      "min_rad": -1.469635,
-      "max_rad": 1.066796,
-      "min_deg": -84.2,
-      "max_deg": 61.12
+      "min_deg": -92.378,
+      "max_deg": 88.029,
+      "min_rad": -1.612306,
+      "max_rad": 1.536393
     },
     "4": {
-      "min_rad": -0.036812,
-      "max_rad": 1.410506,
-      "min_deg": -2.11,
-      "max_deg": 80.82
+      "min_deg": -6.175,
+      "max_deg": 134.256,
+      "min_rad": -0.107767,
+      "max_rad": 2.343214
     },
     "5": {
-      "min_rad": -0.891318,
-      "max_rad": 0.771534,
-      "min_deg": -51.07,
-      "max_deg": 44.21
+      "min_deg": -88.247,
+      "max_deg": 91.897,
+      "min_rad": -1.540208,
+      "max_rad": 1.603914
     },
     "6": {
-      "min_rad": -0.680743,
-      "max_rad": 0.892462,
-      "min_deg": -39.0,
-      "max_deg": 51.13
+      "min_deg": -47.419,
+      "max_deg": 40.337,
+      "min_rad": -0.827611,
+      "max_rad": 0.704013
     },
     "7": {
-      "min_rad": -0.037576938795437914,
-      "max_rad": 0.21839304930205045,
-      "min_deg": -2.153,
-      "max_deg": 12.513,
-      "note": "Conservative working interval observed in disabled manual mirror check after zero reset; NOT full mechanical limits.",
-      "source_log": "logs/terminal/20261024_002021_041528_check_motors.log",
-      "source_sha256": "bf8ea80f9b46081bc6b8088751857f28c02faef53ca00d85cc34266f7c326559",
-      "zero_audit": "logs/zero/20261024_001726_929702_dual_zero.json",
-      "zero_sha256": "2eb4ddc9eb50753bbe32c2759c3e3dea8a6d711770a8e0b7218bff34949a1858",
-      "updated_at": "2026-10-24T00:30:13.138329+08:00"
+      "min_deg": -91.548,
+      "max_deg": 90.04,
+      "min_rad": -1.59781,
+      "max_rad": 1.571488
     }
-  },
-  "updates": [
-    {
-      "joint": "7",
-      "backup": "logs/calibration/20261024_003013_joint_ranges_before_j7.json",
-      "reason": "Replace stale pre-zero J7 sample interval with post-zero observed working interval; 2deg margin remains applied by controller."
-    }
-  ]
+  }
 }
