@@ -23,6 +23,10 @@ class HardwareStop(RuntimeError):
     pass
 
 
+def wrap_delta_rad(x,period=25.):
+    return (x+period/2)%period-period/2
+
+
 class FeedbackLost(RuntimeError):
     """Arm feedback missing longer than feedback_loss_s: the only latched disable."""
 
@@ -108,6 +112,8 @@ class DualHardwareVR:
         self.fault=None
         self.motion_inhibit=None
         self.speed_pauses={}
+        self.route=None                # taught joint-space route (see load_route)
+        self.route_run=None
         self.feedback_miss={}
         self._soft_last=-9.
         self._overspeed_last={}
@@ -204,7 +210,131 @@ class DualHardwareVR:
         self.authorized=True
         self.event('local_authorization')
 
+    ROUTE_SPEED=.17         # rad/s max joint speed along a taught route
+    ROUTE_ACCEL=.3          # rad/s^2
+    ROUTE_PAUSE_S=1.5
+    ROUTE_START_TOL=math.radians(3.)
+
+    def load_route(self,route):
+        """Taught route: phases of per-side joint paths, executed in order while
+        the other arm holds. Validated here, executed by advance_route."""
+        if route.get('schema')!=1 or not route.get('phases'):raise ValueError('invalid route file')
+        phases=[]
+        for ph in route['phases']:
+            q=np.array(ph['q_rad'],dtype=float)
+            if ph['side'] not in SIDES or q.ndim!=2 or q.shape[1]!=7 or len(q)<2 or not np.isfinite(q).all():
+                raise ValueError('invalid route phase')
+            ds=np.abs(np.diff(q,axis=0)).max(axis=1)
+            if ds.max()>math.radians(3.):raise ValueError('route has a gap larger than 3 degrees')
+            grip=ph.get('grip',{'left':0,'right':0})
+            phases.append({'side':ph['side'],'q':q,'s':np.concatenate([[0.],np.cumsum(ds)]),'grip':{sd:int(grip[sd]) for sd in SIDES}})
+        lift=route.get('lift_raw_angle_rad_at_teach')
+        self.route={'name':route.get('name','route'),'phases':phases,'lift_raw':None if lift is None else float(lift),
+                    'lift_tol':float(route.get('lift_tolerance_rad',.5))}
+
+    def route_start_error(self):
+        """Per-side max joint error (rad) between the measured pose and the pose the
+        first phase of that side starts from."""
+        out={}
+        for ph in self.route['phases']:
+            if ph['side'] in out:continue
+            meas=np.array([self.frames[ph['side']][i]['q_rad'] for i in IDS])
+            out[ph['side']]=float(np.max(np.abs(meas-ph['q'][0])))
+        return out
+
+    def start_route(self,now):
+        run={'phases':self.route['phases'],'index':0,'phase_start':now,'start':now,'range':{},'hold':{},'offset':{}}
+        for side,a in self.sim.arms.items():
+            run['hold'][side]=a['command'].copy()
+            spec=self.sessions[side].model
+            lo=np.array([spec[i].lower_rad for i in IDS]);hi=np.array([spec[i].upper_rad for i in IDS])
+            for ph in self.route['phases']:
+                if ph['side']==side:lo=np.minimum(lo,ph['q'].min(axis=0));hi=np.maximum(hi,ph['q'].max(axis=0))
+            run['range'][side]=(lo,hi)
+        first={}
+        for ph in self.route['phases']:
+            first.setdefault(ph['side'],ph)
+        for side,ph in first.items():
+            run['offset'][side]=run['hold'][side]-ph['q'][0]
+        for ph in run['phases']:
+            S=float(ph['s'][-1]);v=self.ROUTE_SPEED;a_=self.ROUTE_ACCEL
+            if S<v*v/a_:v=math.sqrt(S*a_)           # triangular profile for short phases
+            ph['v']=v;ph['t_acc']=v/a_;ph['d_acc']=v*v/(2*a_);ph['T']=2*v/a_+(S-2*ph['d_acc'])/v if S>2*ph['d_acc'] else 2*v/a_
+        self.route_run=run
+
+    @staticmethod
+    def route_progress(ph,t):
+        """(arclength, arclength speed) of a trapezoid profile at time t."""
+        S=float(ph['s'][-1]);v,ta,da,T=ph['v'],ph['t_acc'],ph['d_acc'],ph['T']
+        a_=v/ta
+        if t<=0:return 0.,0.
+        if t>=T:return S,0.
+        if t<ta:return .5*a_*t*t,a_*t
+        if t<T-ta:return da+v*(t-ta),v
+        r=T-t;return S-.5*a_*r*r,a_*r
+
+    ROUTE_GRIP_TIMEOUT_S=15.
+
+    def route_abort(self,message,now):
+        """Freeze at the measured pose, stay enabled and supporting (no disable)."""
+        name=self.route['name'] if self.route else 'route'
+        self.reset_targets()
+        self.sim.mode='hold'
+        self.last_action={'id':None,'action':'route','ok':False,'message':message}
+        self.event('route_abort',name=name,message=message)
+        print(message,flush=True)
+
+    def advance_route(self,now):
+        run=self.route_run
+        ph=run['phases'][run['index']]
+        side=ph['side']
+        if run.get('stage') is None:
+            run['stage']='grip';run['stage_start']=now
+        if run['stage']=='grip':
+            if self.grippers:
+                for sd in SIDES:self.grippers.route_goal[sd]='open' if ph['grip'][sd] else 'closed'
+                waited=now-run['stage_start']
+                if waited>self.ROUTE_GRIP_TIMEOUT_S:
+                    stuck=[sd for sd in SIDES if not self.grippers.route_reached(sd)]
+                    return self.route_abort(f'示教路径中止：{"、".join(stuck)}夹爪未能在{self.ROUTE_GRIP_TIMEOUT_S:.0f}秒内到位；双臂已原地保持，使能不变。',now)
+                if waited>=.3 and all(self.grippers.route_reached(sd) for sd in SIDES):
+                    run['stage']='move';run['stage_start']=now
+            else:
+                run['stage']='move';run['stage_start']=now
+        t=now-run['stage_start']
+        if run['stage']=='move' and t>=ph['T']:
+            run['hold'][side]=ph['q'][-1].copy()
+            run['stage']='settle';run['stage_start']=now;t=0.
+        if run['stage']=='settle' and t>=self.ROUTE_PAUSE_S:
+            run['index']+=1;run['stage']=None
+            if run['index']>=len(run['phases']):
+                self.route_run=None;self.sim.mode='hold'
+                if self.grippers:self.grippers.capture()
+                for a in self.sim.arms.values():a['velocity'][:]=0.
+                self.last_action={'id':None,'action':'route','ok':True,'message':'示教路径执行完毕：已在抓取姿态保持'}
+                self.event('route_done',name=self.route['name'],duration_s=now-run['start'])
+                print(self.last_action['message'],flush=True)
+                return
+            return self.advance_route(now)
+        first_of_side=next(i for i,p in enumerate(run['phases']) if p['side']==side)==run['index']
+        for sd,a in self.sim.arms.items():
+            a['velocity'][:]=0.
+            a['command']=run['hold'][sd].copy()
+        if run['stage']=='move':
+            a=self.sim.arms[side]
+            sv,sd_=self.route_progress(ph,min(t,ph['T']))
+            k=int(np.clip(np.searchsorted(ph['s'],sv,side='right')-1,0,len(ph['s'])-2))
+            seg=ph['s'][k+1]-ph['s'][k]
+            u=0. if seg<=1e-12 else (sv-ph['s'][k])/seg
+            q=ph['q'][k]+u*(ph['q'][k+1]-ph['q'][k])
+            tangent=(ph['q'][k+1]-ph['q'][k])/seg if seg>1e-12 else np.zeros(7)
+            if first_of_side and side in run['offset']:
+                q=q+run['offset'][side]*max(0.,1.-sv/.1)   # blend the small start error away over 0.1 rad
+            a['command']=q;a['velocity']=tangent*sd_
+        self.sim.mode='moving_route'
+
     def reset_targets(self):
+        self.route_run=None
         self.transition=None
         self.speed_pauses.clear()
         if self.grippers:self.grippers.capture()
@@ -315,7 +445,9 @@ class DualHardwareVR:
             return ['status','disable','hold','stop','gravity'] if self.enabled else ['status','disable']
         if not self.enabled:return ['status','disable','enable']
         out=['status','disable','hold','stop']
-        if self.transition is None:out+=['gravity','vr']+(['ready','zero'] if self.pose_moves else [])
+        if self.transition is None and self.route_run is None:
+            out+=['gravity','vr']+(['ready','zero'] if self.pose_moves else [])
+            if self.route is not None and self.sim.mode=='hold':out+=['route']
         return out
 
     def action(self,action,request_id=None,now=None):
@@ -341,6 +473,25 @@ class DualHardwareVR:
                 if action=='vr':self.sim.basis=None;self.sim.session=None
                 self.sim.mode='hold' if action=='stop' else action
                 if was_gravity and action!='gravity':self.position_ramp=now
+            elif action=='route':
+                if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
+                    raise ValueError('请等待力矩/位置刚度渐入完成')
+                if any(abs(r['dq_rad_s'])>.15 for f in self.frames.values() for r in f.values()):
+                    raise ValueError('请先保持，待双臂停稳后再执行示教路径')
+                if self.route.get('lift_raw') is not None:
+                    if not self.lift or self.lift.row is None:raise ValueError('示教路径要求升降在线（它是在固定升降高度下示教的）')
+                    d=abs(wrap_delta_rad(self.lift.row['angle_rad']-self.route['lift_raw']))
+                    if d>self.route['lift_tol']:
+                        raise ValueError(f'升降高度与示教时不一致（电机角差 {d:.2f} rad，允许 {self.route["lift_tol"]:.2f}）：请先把升降调回示教高度')
+                err=self.route_start_error()
+                worst=max(err.values())
+                if worst>self.ROUTE_START_TOL:
+                    side=max(err,key=err.get)
+                    raise ValueError(f'{side} 臂不在示教起点（最大偏差 {math.degrees(worst):.1f}°，允许 {math.degrees(self.ROUTE_START_TOL):.0f}°）：请先手动回到初始姿态')
+                self.reset_targets()
+                self.start_route(now)
+                self.sim.mode='moving_route'
+                self.event('route_start',name=self.route['name'],start_error_deg={k:math.degrees(v) for k,v in err.items()})
             elif action in ('ready','zero'):
                 if now-self.enable_time<self.config['ramp_s']:raise ValueError('请等待使能力矩渐入完成')
                 self.legal_pose(margin=False)
@@ -449,6 +600,10 @@ class DualHardwareVR:
                 if self.transition:
                     initial=self.transition['before'][side][i-1]
                     q=float(np.clip(q,min(spec.lower_rad,initial),max(spec.upper_rad,initial)))
+                elif self.route_run:
+                    # The taught path went here by hand: its own range is legal.
+                    lo,hi=self.route_run['range'][side]
+                    q=float(np.clip(q,lo[i-1],hi[i-1]))
                 elif not (self.sim.mode=='vr'
                           and min(spec.lower_rad+margin,self.previous[side][i-1])-1e-10<=q
                           <=max(spec.upper_rad-margin,self.previous[side][i-1])+1e-10):
@@ -654,6 +809,7 @@ class DualHardwareVR:
                                           'message':self.motion_inhibit['message']}
                         self.event('transition_not_settled',**self.motion_inhibit)
                         print(self.motion_inhibit['message'],flush=True)
+            elif self.route_run:self.advance_route(now)
             elif self.sim.mode=='vr':self.sim.update(now,dt)
             self.reject_invalid_vr_commands()
             ik_done=time.monotonic()
@@ -739,7 +895,7 @@ class DualHardwareVR:
         result['control']={'backend':'hardware','mode':self.sim.mode,'enabled':self.enabled,
             'gravity_enabled':self.enabled,'allowed_actions':self.allowed_actions(),
             'last_action':self.last_action,'fault':self.fault,'soft_fault':self.soft_fault,'local_authorized':self.authorized,
-            'motion_inhibit':self.motion_inhibit,
+            'motion_inhibit':self.motion_inhibit,'route_available':self.route is not None,
             'disabled_confirmed':self.disable_confirmed,'gripper_enabled':bool(self.grippers) and self.enabled}
         result['control']['disable_errors']=list(self.last_disable_errors)
         result['control']['effort_warnings']=list(self.effort_warnings)

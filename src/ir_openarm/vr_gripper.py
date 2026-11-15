@@ -54,6 +54,7 @@ class VRGrippers:
         self.contact_hold={side:False for side in SIDES}
         self.feedback_over_budget={side:False for side in SIDES}
         self.settings=dict(DEFAULTS)
+        self.route_goal={side:None for side in SIDES}   # 'open'/'closed' while a taught route drives the gripper
         self.missing={}                       # side -> monotonic time feedback first went missing
         self.lost={side:False for side in SIDES}
         self.carried={side:False for side in SIDES}
@@ -116,12 +117,21 @@ class VRGrippers:
         self.rows[side]=row
         return row
 
+    def route_reached(self,side,tol=math.radians(3.)):
+        goal=self.route_goal[side]
+        if goal is None:return True
+        cal=self.calibration['arms'][side];row=self.rows[side]
+        want=cal['open_rad'] if goal=='open' else cal['closed_rad']
+        if goal=='closed' and self.contact_hold[side]:return True   # stopped on an object: that IS closed
+        return abs(row['angle_rad']-want)<=tol
+
     def capture(self):
         for side,row in self.rows.items():
             self.targets[side]=row['angle_rad'];self.velocity[side]=0.;self.armed[side]=False;self.activated[side]=False
             self.paused[side]=None
             self.stalled_s[side]=0.;self.progress_q[side]=row['angle_rad']
             self.contact_hold[side]=False
+            self.route_goal[side]=None
 
     def prepare(self,side,mode,arm,dt,ramp):
         c=self.settings;row=self.rows[side];q=row['angle_rad']
@@ -132,8 +142,10 @@ class VRGrippers:
                          'carried':True,'torque_saturated':False,'feedback_over_budget':False,
                          'pause':self.paused[side],'closing_obstruction_hold':self.contact_hold[side]}
         goal=old
-        valid=mode=='vr' and arm.get('trigger_input_valid',arm['engaged'])
-        trigger=arm.get('trigger_value',arm['grip_target']) if valid else None
+        routed=mode=='moving_route' and self.route_goal[side] is not None
+        valid=(mode=='vr' and arm.get('trigger_input_valid',arm['engaged'])) or routed
+        trigger=(arm.get('trigger_value',arm['grip_target']) if not routed else
+                 (1. if self.route_goal[side]=='open' else 0.)) if valid else None
         if valid and trigger>.1 and self.armed[side]:
             if self.contact_hold[side]:
                 self.stalled_s[side]=0.;self.progress_q[side]=q
@@ -145,6 +157,9 @@ class VRGrippers:
             self.armed[side]=False;self.activated[side]=False
             old=q;goal=q;self.velocity[side]=0.
             self.stalled_s[side]=0.;self.progress_q[side]=q
+        if routed:
+            self.armed[side]=True;self.activated[side]=True
+            self.paused[side]=None if self.contact_hold[side] else self.paused[side]
         if valid:
             if not self.armed[side]:
                 if trigger<=.1:self.armed[side]=True
