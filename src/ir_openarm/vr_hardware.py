@@ -104,6 +104,7 @@ class DualHardwareVR:
         self.fault=None
         self.motion_inhibit=None
         self.speed_pauses={}
+        self._overspeed_last={}
         self.enabled=False
         self.disable_confirmed=False
         self.last_disable_errors=[]
@@ -463,14 +464,18 @@ class DualHardwareVR:
         soft=self.config['actual_speed_limit_rad_s'];hard=self.config['hard_actual_speed_limit_rad_s']
         for side,a in self.sim.arms.items():
             speed=max(abs(r['dq_rad_s']) for r in self.frames[side].values())
-            if speed>hard:self.event('actual_overspeed',side=side,actual_speed_rad_s=speed)
+            if speed>hard and now-self._overspeed_last.get((side,'hard'),-9)>1:
+                self._overspeed_last[(side,'hard')]=now
+                self.event('actual_overspeed',side=side,actual_speed_rad_s=speed)
             entry=self.speed_pauses.get(side)
             if speed>soft:
                 if entry is None:
                     entry={'started':now,'stable_since':None};self.speed_pauses[side]=entry
                     self.event('tracking_paused',side=side,reason='speed',actual_speed_rad_s=speed)
                 entry['stable_since']=None
-                if now-entry['started']>.5:self.event('persistent_actual_overspeed',side=side,actual_speed_rad_s=speed)
+                if now-entry['started']>.5 and now-self._overspeed_last.get((side,'pers'),-9)>1:
+                    self._overspeed_last[(side,'pers')]=now
+                    self.event('persistent_actual_overspeed',side=side,actual_speed_rad_s=speed)
             elif entry is not None:
                 if speed<soft*.6:
                     if entry['stable_since'] is None:entry['stable_since']=now

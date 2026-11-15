@@ -11,7 +11,8 @@ const observing=typeof location.search==='string'&&new URLSearchParams(location.
 const inputOnly=typeof location.search==='string'&&new URLSearchParams(location.search).get('input')==='1';
 const desktopConsole=typeof location.search==='string'&&new URLSearchParams(location.search).get('console')==='1'||!observing&&!inputOnly&&location.host.endsWith(':8451')&&/Macintosh|Windows NT|X11|Linux x86_64/.test(navigator.userAgent||'')&&!/OculusBrowser|Quest/i.test(navigator.userAgent||'');
 let connectionBackend=location.host.endsWith(':8451')?'hardware':'unknown';
-function needsPairing(){return hardware()||connectionBackend==='hardware';}
+function needsPairing(){return (hardware()||connectionBackend==='hardware')&&pairingRequired;}
+let pairingRequired=true;   // cleared by /health when the backend opts out
 let reconnectTimer=null,reconnectDelay=800,pageLeaving=false,connectionIssue='';
 const xrSupport={passthrough:false,simulation:false},viewMode=$('#view-mode');
 const lastTrigger={},captured=new Set(),cursors=[],rays=[];
@@ -380,6 +381,7 @@ setInterval(()=>{transmit({action:'status',...(hardware()&&!desktopConsole&&!obs
   const health=await response.json();
   if(!['hardware','simulation'].includes(health.backend))return;
   connectionBackend=health.backend;
+  if(health.pairing===false){pairingRequired=false;$('#pair-form').hidden=true;}
   $('#pair-form').hidden=fresh()||!needsPairing();
  }catch(e){/* A failed health check never implies that a password is needed. */}
 })();

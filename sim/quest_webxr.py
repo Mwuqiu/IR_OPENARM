@@ -62,7 +62,8 @@ class QuestWebXR:
             await self.adb('reverse',f'tcp:{self.tunnel_port}',f'tcp:{self.tunnel_port}')
         await self.adb('forward',f'tcp:{self.debug_port}','localabstract:chrome_devtools_remote')
         scheme='https' if self.tunnel_port==self.port else 'http'
-        url=f'{scheme}://127.0.0.1:{self.tunnel_port}/?input=1#pair={self.pairing_code}'
+        url=f'{scheme}://127.0.0.1:{self.tunnel_port}/?input=1'
+        if self.pairing_code:url+=f'#pair={self.pairing_code}'
         targets=await self.http('/json/list')
         target=next((t for t in targets if t.get('type')=='page' and urllib.parse.urlsplit(t.get('url','')).netloc==f'127.0.0.1:{self.tunnel_port}'),None)
         if target is None:

@@ -54,8 +54,9 @@ def local_ip():
 
 
 class BrowserBridge:
-    def __init__(self, host='0.0.0.0', port=8443, runtime=None, hardware=False, pairing_token=None):
+    def __init__(self, host='0.0.0.0', port=8443, runtime=None, hardware=False, pairing_token=None, require_pairing=True):
         self.host, self.port = host, port
+        self.require_pairing = require_pairing and hardware
         # Plain-HTTP twin for the Quest USB tunnel (adb reverse): 127.0.0.1 is a
         # secure context, so WebXR works without the self-signed certificate the
         # updated Quest browser refuses (https-first falls back and dies).
@@ -79,8 +80,9 @@ class BrowserBridge:
         self.loop = None
         self.stop_event = None
         self.hardware = hardware
-        self.pairing_token = pairing_token or (secrets.token_urlsafe(24) if hardware else None)
-        self.pairing_code = f"{int.from_bytes(hashlib.sha256(self.pairing_token.encode()).digest()[:8], 'big') % 1000000:06d}" if hardware else None
+        self.pairing_token = pairing_token or (secrets.token_urlsafe(24) if (hardware and require_pairing) else None)
+        self.pairing_code = (f"{int.from_bytes(hashlib.sha256(self.pairing_token.encode()).digest()[:8], 'big') % 1000000:06d}"
+                             if self.pairing_token else None)
         self.hardware_stop = threading.Event()
         self.stop_packet = None
         self.input_starter = None
@@ -112,7 +114,7 @@ class BrowserBridge:
     def request(self, connection, request):
         route = urlsplit(request.path)
         if route.path in ('/ws', '/observe', '/console') and request.headers.get('Upgrade', '').lower() == 'websocket':
-            if self.hardware:
+            if self.hardware and self.require_pairing:
                 supplied = parse_qs(route.query).get('pair', [''])[0]
                 origin = request.headers.get('Origin', '')
                 host = request.headers.get('Host', '')
@@ -122,7 +124,7 @@ class BrowserBridge:
             return None
         if route.path == '/pair-check':
             supplied = parse_qs(route.query).get('pair', [''])[0]
-            ok = not self.hardware or self.valid_pair(supplied)
+            ok = not (self.hardware and self.require_pairing) or self.valid_pair(supplied)
             response = connection.respond(HTTPStatus.OK if ok else HTTPStatus.FORBIDDEN, json.dumps({'ok': ok}))
             response.headers['Cache-Control'] = 'no-store'
             return response
@@ -140,14 +142,14 @@ class BrowserBridge:
             response.headers['Cache-Control'] = 'no-store'
             return response
         if request.path == '/health':
-            response = connection.respond(HTTPStatus.OK, json.dumps({'simulation_only': not self.hardware, 'backend': 'hardware' if self.hardware else 'simulation'}))
+            response = connection.respond(HTTPStatus.OK, json.dumps({'simulation_only': not self.hardware, 'backend': 'hardware' if self.hardware else 'simulation', 'pairing': self.require_pairing}))
             del response.headers['Content-Type']
             response.headers['Content-Type'] = 'application/json'
             return response
         if route.path == '/frame.jpg' or route.path in {
             '/cameras/left_wrist.jpg', '/cameras/chest.jpg', '/cameras/right_wrist.jpg'
         }:
-            if self.hardware and not self.valid_pair(parse_qs(route.query).get('pair',[''])[0]):
+            if self.hardware and self.require_pairing and not self.valid_pair(parse_qs(route.query).get('pair',[''])[0]):
                 return connection.respond(HTTPStatus.FORBIDDEN,'Camera pairing required')
             with self.lock:
                 self.last_camera_request = time.monotonic()

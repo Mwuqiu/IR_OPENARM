@@ -43,6 +43,7 @@ class ConsoleTests(unittest.TestCase):
                         self.assertEqual(bridge.drain(), [])
                         self.assertIs(bridge.owner, owner)
                 bridge.hardware = True
+                bridge.require_pairing = True
                 with self.assertRaises(Exception):
                     async with connect(f'wss://127.0.0.1:{port}/console', ssl=ctx): pass
             try: asyncio.run(check())

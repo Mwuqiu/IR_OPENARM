@@ -130,7 +130,7 @@ def main():
         token=pairing_file.read_text().strip() if args.reuse_pairing and pairing_file.exists() else None
         if token is not None and (len(token)<24 or len(token)>128 or not all(ch.isalnum() or ch in '-_' for ch in token)):
             raise ValueError('本地配对码文件无效')
-        bridge=BrowserBridge(args.host,args.port,hardware=True,runtime=runtime,pairing_token=token)
+        bridge=BrowserBridge(args.host,args.port,hardware=True,runtime=runtime,pairing_token=token,require_pairing=False)
         stack.callback(bridge.close)
         cameras=None
         if args.cameras:
@@ -148,17 +148,14 @@ def main():
             state['server_monotonic_s']=time.monotonic();state['input_owner_connected']=bridge.owner is not None
             state['configuration_context']=telemetry_context
             return state
-        pairing_file.write_text(bridge.pairing_token)
-        pairing_file.chmod(0o600)
         bridge.status(telemetry())
         # quest_webxr lives in the repo's sim/ (adb + DevTools helper, not
         # library code); make it importable when running as python -m.
         if str(_sim_dir()) not in sys.path:sys.path.insert(0,str(_sim_dir()))
         from quest_webxr import QuestWebXR
-        bridge.input_starter=QuestWebXR(args.port,bridge.pairing_code,args.quest_serial).start
+        bridge.input_starter=QuestWebXR(args.port,None,args.quest_serial).start
         bridge.start()
         print(f'真机控制台：https://{local_ip()}:{args.port}/',flush=True)
-        print(f'6位配对码：{bridge.pairing_code}（在网页填写，浏览器会记住）',flush=True)
         print(f'本机：https://127.0.0.1:{args.port}/',flush=True)
         print(f'电脑操作台：https://127.0.0.1:{args.port}/?console=1 （模式操作与Quest手柄输入独立）',flush=True)
         print(f'采样日志：{path}',flush=True)
