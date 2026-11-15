@@ -42,9 +42,9 @@ DEFAULTS = {
 }
 BOUNDS = {  # key: (low, high) inclusive; commissioning envelope
     'up_speed_deg_s': (1., 900.), 'down_speed_deg_s': (1., 900.), 'accel_rad_s2': (.1, 6.),
-    'decel_rad_s2': (.1, 8.), 'kd': (.1, 3.), 'hold_kp': (.1, 10.), 'max_hold_error_rad': (.01, .5),
-    'velocity_torque_budget_nm': (.05, 2.2), 'torque_estimate_limit_nm': (.1, 3.),
-    'torque_feedback_limit_nm': (.1, 3.5), 'max_speed_rad_s': (.5, 28.), 'max_feedback_age_s': (.01, .2),
+    'decel_rad_s2': (.1, 16.), 'kd': (.1, 3.), 'hold_kp': (.1, 10.), 'max_hold_error_rad': (.01, .5),
+    'velocity_torque_budget_nm': (.05, 6.), 'torque_estimate_limit_nm': (.1, 8.),
+    'torque_feedback_limit_nm': (.1, 8.), 'max_speed_rad_s': (.5, 28.), 'max_feedback_age_s': (.01, .2),
     'input_timeout_s': (.05, .5), 'stall_speed_rad_s': (.01, .5), 'stall_s': (.1, 3.), 'support_filter_s': (.1, 5.),
 }
 
