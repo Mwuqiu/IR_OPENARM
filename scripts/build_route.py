@@ -21,7 +21,7 @@ SIGMA = math.radians(2.)
 
 
 def load(log):
-    T, Q, G = [], {'left': [], 'right': []}, {'left': [], 'right': []}
+    T, Q, G, LR = [], {'left': [], 'right': []}, {'left': [], 'right': []}, []
     for line in open(log):
         if '"kind": "sample"' not in line:
             continue
@@ -29,11 +29,12 @@ def load(log):
         if not r.get('arms'):
             continue
         T.append(r['monotonic_s'])
+        LR.append(r['lift']['angle_rad'] if r.get('lift') else float('nan'))
         for s in Q:
             Q[s].append([r['arms'][s][str(j)]['q_rad'] for j in range(1, 8)])
             G[s].append(r['arms'][s]['8']['angle_rad'] if '8' in r['arms'][s] else float('nan'))
     T = np.array(T)
-    return T - T[0], {s: np.array(v) for s, v in Q.items()}, {s: np.array(v) for s, v in G.items()}
+    return T - T[0], {s: np.array(v) for s, v in Q.items()}, {s: np.array(v) for s, v in G.items()}, np.array(LR)
 
 
 def grip_state(G, cal, side, i0, i1):
@@ -71,7 +72,7 @@ def main():
     ap.add_argument('--ranges-left', default=str(ROOT / 'config/joint_ranges.json'))
     ap.add_argument('--ranges-right', default=str(ROOT / 'config/joint_ranges_right.json'))
     a = ap.parse_args()
-    T, Q, G = load(a.log)
+    T, Q, G, LR = load(a.log)
     cal = json.load(open(a.grippers))
     phases = []
     first_t = min(float(x.split(':')[1]) for x in a.phase)
@@ -110,10 +111,16 @@ def main():
                 if P[:, j].min() < lo - 1e-3 or P[:, j].max() > hi + 1e-3:
                     problems.append(f'{side} J{j+1}: path {math.degrees(P[:,j].min()):.1f}..{math.degrees(P[:,j].max()):.1f} deg '
                                     f'vs taught {math.degrees(lo):.1f}..{math.degrees(hi):.1f}')
+    w0 = np.searchsorted(T, min(float(x.split(':')[1]) for x in a.phase))
+    w1 = np.searchsorted(T, max(float(x.split(':')[2]) for x in a.phase))
+    lift_raw = float(np.nanmedian(LR[w0:w1])) if np.isfinite(LR[w0:w1]).any() else None
+    lift_span = float(np.nanmax(LR[w0:w1]) - np.nanmin(LR[w0:w1])) if lift_raw is not None else None
+    print('lift raw angle during the demonstration: %s (span %s rad)' % (lift_raw, lift_span))
     out = ROOT / 'config' / 'routes' / f'{a.name}.json'
     out.write_text(json.dumps({'schema': 1, 'name': a.name, 'direction': 'initial_to_grasp',
         'source_log': Path(a.log).name, 'step_rad': STEP, 'smoothing_sigma_rad': SIGMA,
         'note': '示教路径：前进方向=初始姿态->抓取姿态；各 phase 依次执行（另一臂保持）。升降高度须与示教时一致。',
+        'lift_raw_angle_rad_at_teach': lift_raw, 'lift_tolerance_rad': 0.5,
         'start_grip': start_grip, 'end_grip': end_grip, 'grip_legend': '1=张开 0=闭合（夹爪示教端点中点判定）',
         'phases': phases}, indent=1))
     for ph in phases:
