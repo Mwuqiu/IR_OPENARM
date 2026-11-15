@@ -355,8 +355,13 @@ class DualHardwareVR:
                 f'位置保护触发（{reason}）：已保持当前位置（使能不变，双臂仍托着）；'
                 '位置模式已锁定，需本地重启入口。'}
             self.soft_fault=reason
+            # tolerate_speed: this frame IS the deceleration command (targets
+            # recaptured at the measured pose, dq=0); refusing to write it
+            # because the joint is still fast would leave nothing but disable.
+            # Repeated cycles keep softening while the joint slows, then the
+            # normal guards resume.
             for side in SIDES:
-                pending,_=self.position_frame(side,now,1/self.config['requested_hz'])
+                pending,_=self.position_frame(side,now,1/self.config['requested_hz'],tolerate_speed=True)
                 for cmd in pending:
                     if self.interrupt():raise HardwareStop('web disable')
                     if len(cmd)==5:
@@ -385,7 +390,7 @@ class DualHardwareVR:
     def ramp(self,now,start):
         return .5*(1-math.cos(math.pi*min(1.,max(0.,(now-start)/self.config['ramp_s']))))
 
-    def position_frame(self,side,now,dt):
+    def position_frame(self,side,now,dt,tolerate_speed=False):
         s=self.sessions[side];a=self.sim.arms[side];frame=self.frames[side]
         g=s.gravity.torque({i:r['q_rad'] for i,r in frame.items()})
         ramp=self.ramp(now,self.enable_time)
