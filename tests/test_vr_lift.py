@@ -300,10 +300,11 @@ class BackendTests(unittest.TestCase):
         with patch('ir_openarm.controller.time.sleep'):
             b.enable(time.monotonic())
         self.assertTrue(plant.enabled)
-        # First frame after enable is the neutral damper (kp=0) that clears any
-        # stale MIT setpoint; the hold (kp>0) follows immediately after.
+        # First frame after enable is the neutral damper that clears any stale
+        # MIT setpoint; hold follows. Hold is host-side PD through the velocity
+        # term, so the firmware kp stays 0 in every frame (no kp transitions).
         self.assertEqual(plant.commands[0][0], 0.)
-        self.assertGreater(plant.commands[1][0], 0)
+        self.assertEqual(plant.commands[1][0], 0.)
         self.assertEqual(b.status()['lift']['state'], 'hold')
 
     def test_buttons_move_lift_in_hold_mode_and_release_holds(self):

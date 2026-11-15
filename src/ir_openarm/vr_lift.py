@@ -250,7 +250,13 @@ class VRLift:
             error = max(-bound, min(bound, raw))
             if abs(raw) > s['max_hold_error_rad']:
                 self.message = f'升降保持力不足：已偏离 {math.degrees(abs(raw)):.0f}°（电机角）'
-            kp, q_des, dq_des = s['hold_kp'], max(-PMAX, min(PMAX, q + error)), 0.
+            # Host-side PD: the firmware position loop (kp>0) is never used.
+            # Bench evidence (2026-11-15): switching kp 0->3 produced a +2.5 Nm
+            # burst and a 20 rad/s runaway whenever the reported angle sat near
+            # +12 rad, although q_des == measured q. The same torque
+            # hold_kp*error - kd*dq is produced through the velocity term with
+            # kp == 0, so no kp transition ever exists.
+            kp, q_des, dq_des = 0., q, s['hold_kp'] * error / s['kd']
         # Clamp-at-limit: if the predicted torque (typically the damping term
         # while braking a fast-spinning motor at enable) exceeds the budget,
         # scale the gains down so the prediction sits exactly AT the limit and

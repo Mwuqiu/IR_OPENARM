@@ -90,6 +90,11 @@ class BrowserBridge:
         self.input_state = None
         self.input_state_time = None
         self.input_start_task = None
+        # Hardware sessions keep the Quest connected on their own: whenever no
+        # fresh controller stream exists and a USB starter is configured, the
+        # bridge (re)launches the capture page and XR session over adb.
+        self.auto_start_input = hardware
+        self.auto_start_interval_s = 4.
 
     def valid_pair(self, supplied):
         return secrets.compare_digest(supplied.encode(), self.pairing_token.encode()) or secrets.compare_digest(supplied.encode(), self.pairing_code.encode())
@@ -243,9 +248,28 @@ class BrowserBridge:
             with self.lock:
                 self.frames.append((None, time.monotonic()))
 
+    def input_fresh(self):
+        with self.lock:
+            age = None if self.input_state_time is None else time.monotonic()-self.input_state_time
+            return self.owner is not None and age is not None and age < 1.
+
+    async def _auto_input_supervisor(self):
+        last_attempt = -1e9
+        while True:
+            await asyncio.sleep(.5)
+            if not (self.auto_start_input and self.input_starter is not None):
+                continue
+            if self.input_fresh() or time.monotonic()-last_attempt < self.auto_start_interval_s:
+                continue
+            if self.input_start_task is not None and not self.input_start_task.done():
+                continue
+            last_attempt = time.monotonic()
+            self.input_start_task = asyncio.create_task(self._start_input('auto'))
+
     async def run(self):
         self.loop = asyncio.get_running_loop()
         self.stop_event = asyncio.Event()
+        supervisor = asyncio.create_task(self._auto_input_supervisor())
         try:
             async with serve(self.handler, self.host, self.port, ssl=self.context(),
                              process_request=self.request, max_size=16384, max_queue=2,
@@ -262,6 +286,8 @@ class BrowserBridge:
         except Exception as exc:
             self.error = exc
             self.ready.set()
+        finally:
+            supervisor.cancel()
 
     def start(self):
         self.thread = threading.Thread(target=lambda: asyncio.run(self.run()), daemon=True)
