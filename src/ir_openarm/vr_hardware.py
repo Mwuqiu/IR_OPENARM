@@ -420,18 +420,29 @@ class DualHardwareVR:
                 elif not (self.sim.mode=='vr'
                           and min(spec.lower_rad+margin,self.previous[side][i-1])-1e-10<=q
                           <=max(spec.upper_rad-margin,self.previous[side][i-1])+1e-10):
-                    spec.check(q,margin)
+                    lo=spec.lower_rad+margin;hi=spec.upper_rad-margin
+                    if self.sim.mode=='vr':   # clamp at the limit, keep running
+                        lo=min(lo,self.previous[side][i-1]);hi=max(hi,self.previous[side][i-1])
+                    q=float(np.clip(q,lo,hi))
             motor_q=spec.joint_to_motor(q)
             if abs(motor_q)>12.5 or abs(v)>self.config['target_speed_rad_s']+1e-9:
                 raise RuntimeError(f'{side} J{i}: motor field/target velocity outside bounds')
-            if abs(q-self.previous[side][i-1])>max(.001,self.config['target_speed_rad_s']*dt*1.05):
-                raise PositionFault(f'{side} J{i}: command jump')
-            if abs(q-row['q_rad'])>self.config['tracking_error_rad']:
-                raise PositionFault(f'{side} J{i}: tracking error')
+            # Clamp-at-limit policy (operator, 2026-11-15): rate-limit the
+            # step, leash the tracking error to its limit around the MEASURED
+            # pose, and record overspeed -- instead of tripping to a stop.
+            step_cap=max(.001,self.config['target_speed_rad_s']*dt*1.05)
+            q=float(np.clip(q,self.previous[side][i-1]-step_cap,self.previous[side][i-1]+step_cap))
+            leash=self.config['tracking_error_rad']
+            error=q-row['q_rad']
+            leashed=False
+            if abs(error)>leash:
+                q=row['q_rad']+math.copysign(leash,error)
+                v=math.copysign(min(abs(v),self.config['target_speed_rad_s']),v)
+                leashed=True
             speed_limit=self.config['actual_speed_limit_rad_s']
             if side in self.speed_pauses:speed_limit=self.config.get('hard_actual_speed_limit_rad_s',speed_limit)
-            if abs(row['dq_rad_s'])>speed_limit:
-                raise PositionFault(f'{side} J{i}: actual speed exceeded in position mode')
+            overspeed=abs(row['dq_rad_s'])>speed_limit
+            motor_q=spec.joint_to_motor(q)   # re-encode AFTER the clamps
             kp=float(self.config['kp'][i-1])*stiffness
             kd=float(self.config['kd'][i-1])
             # Blend when switching out of gravity drag; no instantaneous
@@ -442,7 +453,7 @@ class DualHardwareVR:
             cap=s.config['torque_limit_nm'][i-1]
             kp,kd,ff,pd,limited=saturate(kp,kd,ff,pd,cap)
             pending.append((i,kp,kd,motor_q,v/spec.direction,ff/spec.direction))
-            rows[str(i)]={**row,'target_rad':q,'target_velocity_rad_s':v,'kp':kp,'kd':kd,
+            rows[str(i)]={**row,'target_rad':q,'target_velocity_rad_s':v,'leash_clamped':leashed,'actual_overspeed':overspeed,'kp':kp,'kd':kd,
                           'gravity_model_nm':g[i],'feedforward_nm':ff,'feedforward_scale':ff_scale,
                           'pd_nm':pd,'command_estimate_nm':ff+pd,**limited}
         return pending,rows
@@ -452,14 +463,14 @@ class DualHardwareVR:
         soft=self.config['actual_speed_limit_rad_s'];hard=self.config['hard_actual_speed_limit_rad_s']
         for side,a in self.sim.arms.items():
             speed=max(abs(r['dq_rad_s']) for r in self.frames[side].values())
-            if speed>hard:raise PositionFault(f'{side}: hard actual speed exceeded')
+            if speed>hard:self.event('actual_overspeed',side=side,actual_speed_rad_s=speed)
             entry=self.speed_pauses.get(side)
             if speed>soft:
                 if entry is None:
                     entry={'started':now,'stable_since':None};self.speed_pauses[side]=entry
                     self.event('tracking_paused',side=side,reason='speed',actual_speed_rad_s=speed)
                 entry['stable_since']=None
-                if now-entry['started']>.5:raise PositionFault(f'{side}: persistent actual overspeed')
+                if now-entry['started']>.5:self.event('persistent_actual_overspeed',side=side,actual_speed_rad_s=speed)
             elif entry is not None:
                 if speed<soft*.6:
                     if entry['stable_since'] is None:entry['stable_since']=now
@@ -477,10 +488,10 @@ class DualHardwareVR:
         for side,a in self.sim.arms.items():
             if not np.isfinite(a['command']).all():raise PositionFault(f'{side}: non-finite VR command')
             s=self.sessions[side]
-            if any(not min(s.model[i].lower_rad+s.safety.limit_margin_rad,self.previous[side][i-1])-1e-10
-                   <=a['command'][i-1]<=max(s.model[i].upper_rad-s.safety.limit_margin_rad,self.previous[side][i-1])+1e-10 for i in IDS):
-                a['command']=self.previous[side].copy()
-                self.sim.pause_arm(a,{'reason':'joint_range','message':'目标超出关节工作区，保持上次有效目标；移回后继续。'})
+            for i in IDS:
+                lo=min(s.model[i].lower_rad+s.safety.limit_margin_rad,self.previous[side][i-1])
+                hi=max(s.model[i].upper_rad-s.safety.limit_margin_rad,self.previous[side][i-1])
+                a['command'][i-1]=float(np.clip(a['command'][i-1],lo,hi))
 
     def cycle(self,packets,now=None,interrupt=lambda:False,target_provider=None):
         """Read -> input -> IK -> validate BOTH -> send. Faults latch until restart."""

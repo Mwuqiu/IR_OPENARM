@@ -112,6 +112,8 @@ class VRLift:
         self.stall_time = 0.
         self.stalled_direction = None
         self.support = 0.           # learned gravity-support torque (Nm)
+        self.speed_warning = False
+        self.torque_warning = False
         self.message = ''
 
     # ---- feedback -------------------------------------------------------
@@ -131,11 +133,12 @@ class VRLift:
         else:
             self.position = row['angle_rad']
         self.row = row
+        # Clamp-at-limit policy: feedback speed/torque are recorded as warnings;
+        # the command side (torque budget, velocity band) already clamps. Only
+        # the loss of feedback itself remains a hard fault.
         if validate_motion:
-            if abs(row['velocity_rad_s']) > self.s['max_speed_rad_s']:
-                raise RuntimeError(f'升降实际速度 {row["velocity_rad_s"]:.2f} rad/s 超限')
-            if expected == 1 and abs(row['torque_feedback_nm']) > self.s['torque_feedback_limit_nm']:
-                raise RuntimeError(f'升降反馈力矩 {row["torque_feedback_nm"]:.2f} Nm 超限')
+            self.speed_warning = abs(row['velocity_rad_s']) > self.s['max_speed_rad_s']
+            self.torque_warning = expected == 1 and abs(row['torque_feedback_nm']) > self.s['torque_feedback_limit_nm']
         return row
 
     def preflight(self):

@@ -45,36 +45,25 @@ class HardwareTests(unittest.TestCase):
         self.assertEqual(b.disable_confirmed,confirmed)
         for s in b.sessions.values():self.assertFalse(s.bus.enabled)
 
-    def test_position_fault_freezes_in_place_and_stays_enabled(self):
+    def test_tracking_error_leashes_to_limit_and_keeps_running(self):
         import numpy as np
-        b=self.enabled();b.gravity_fallback=True
-        commands={s:len(sess.bus.commands) for s,sess in b.sessions.items()}
-        for s in b.sessions.values():s.bus.positions[4]+=.3   # arm fell behind the command
-        measured={s:np.array([b.frames[s][i]['q_rad'] for i in range(1,8)]) for s in b.sessions}   # pre-move; the fault frame reads the moved pose
-        self.cycle(b)
-        self.assertTrue(b.enabled);self.assertIsNone(b.fault)
-        self.assertEqual(b.sim.mode,'hold')
-        self.assertIn('tracking error',b.soft_fault)
-        self.assertEqual(b.motion_inhibit['reason'],'position_fault')
-        self.assertTrue(any(e['kind']=='hold_fallback' for e in b.events))
-        for side,s in b.sessions.items():
-            sent=s.bus.commands[commands[side]:]
-            self.assertEqual(len(sent),7)                        # one hold frame, same cycle
-            kp=[c[0][1] for c in sent]
-            self.assertTrue(all(k>0 for k in kp))                # position stiffness kept
-            j4=[c[0][3] for c in sent if c[0][0]==4][0]          # J4 target = the freshly measured pose
-            self.assertAlmostEqual(j4,measured[side][3]+.3,places=5)
-        self.assertNotIn('vr',b.allowed_actions());self.assertIn('hold',b.allowed_actions())
-        self.assertEqual(b.status()['control']['soft_fault'],b.soft_fault)
-        self.cycle(b)                                            # keeps holding, no new fault
-        self.assertTrue(b.enabled);self.assertEqual(b.sim.mode,'hold')
-        b.disable('test')
-
-    def test_position_fault_still_disables_without_fallback(self):
         b=self.enabled()
-        for s in b.sessions.values():s.bus.positions[4]+=.3
+        for s_ in b.sessions.values():s_.bus.positions[4]+=.3   # arm falls 0.3 rad behind
         self.cycle(b)
-        self.assert_disabled(b);self.assertIn('tracking error',b.fault)
+        self.assertTrue(b.enabled);self.assertIsNone(b.fault);self.assertIsNone(b.soft_fault)
+        limit=b.config['tracking_error_rad']
+        for side,s_ in b.sessions.items():
+            actual=s_.bus.positions[4]
+            sent=[c[0][3] for c in s_.bus.commands if c[0][0]==4][-1]
+            self.assertAlmostEqual(sent,actual-limit,places=5)   # leashed toward the measured pose
+            row=b.last_rows[side]['4']
+            self.assertTrue(row['leash_clamped'])
+
+    def test_feedback_loss_still_disables_without_fallback(self):
+        b=self.enabled()
+        b.sessions['right'].bus.offline=7
+        self.cycle(b)
+        self.assert_disabled(b,confirmed=False);self.assertIn('J7',b.fault)
 
     def test_feedback_loss_disables_even_with_gravity_fallback(self):
         b=self.enabled();b.gravity_fallback=True
@@ -174,10 +163,10 @@ class HardwareTests(unittest.TestCase):
         count=sum(len(s.bus.commands) for s in b.sessions.values())
         self.assertGreater(count,0);self.assertLess(count,14)
 
-    def test_right_validation_error_sends_no_left_frame(self):
-        b=self.enabled();b.sim.arms['right']['command'][0]+=.3
+    def test_right_feedback_loss_sends_no_left_frame(self):
+        b=self.enabled();b.sessions['right'].bus.offline=7
         self.cycle(b)
-        self.assert_disabled(b);self.assertTrue(b.fault)
+        self.assert_disabled(b,confirmed=False);self.assertTrue(b.fault)
         self.assertTrue(all(not s.bus.commands for s in b.sessions.values()))
 
     def test_feedback_loss_disables_peer_and_reports_unconfirmed(self):
@@ -357,20 +346,25 @@ class HardwareTests(unittest.TestCase):
         b.action('enable');self.assertFalse(b.last_action['ok'])
         with self.assertRaisesRegex(ValueError,'姿态到位失败'):b.enable(time.monotonic())
 
-    def test_timeout_does_not_mask_hard_tracking_feedback_or_speed_fault(self):
-        for kind in ('tracking','feedback','speed'):
-            with self.subTest(kind=kind):
-                b=self.ready_at_settle_deadline()
-                if kind=='tracking':b.sessions['right'].bus.positions[1]-=.25
-                elif kind=='feedback':b.sessions['right'].bus.offline=7
-                else:
-                    bus=b.sessions['right'].bus;status=bus.status
-                    def fast(i,timeout=None):
-                        row=status(i,timeout);row['velocity_rad_s']=2.;return row
-                    bus.status=fast
-                self.cycle(b)
-                self.assert_disabled(b,confirmed=kind!='feedback');self.assertTrue(b.fault)
-                self.assertTrue(all(not s.bus.commands for s in b.sessions.values()))
+    def test_timeout_does_not_mask_feedback_fault(self):
+        b=self.ready_at_settle_deadline()
+        b.sessions['right'].bus.offline=7
+        self.cycle(b)
+        self.assert_disabled(b,confirmed=False);self.assertTrue(b.fault)
+        self.assertTrue(all(not s.bus.commands for s in b.sessions.values()))
+
+    def test_tracking_or_speed_deviation_no_longer_stops_output(self):
+        b=self.ready_at_settle_deadline()
+        b.sessions['right'].bus.positions[1]-=.25                 # big tracking error
+        bus=b.sessions['right'].bus;status=bus.status
+        def fast(i,timeout=None):
+            row=status(i,timeout);row['velocity_rad_s']=2.;return row
+        bus.status=fast                                          # and overspeed feedback
+        self.cycle(b)
+        self.assertTrue(b.enabled);self.assertIsNone(b.fault)    # leashed + recorded, kept running
+        self.assertTrue(b.sessions['right'].bus.commands)
+        self.assertTrue(any(r.get('leash_clamped') for r in b.last_rows['right'].values()))
+        self.assertTrue(any(r.get('actual_overspeed') for r in b.last_rows['right'].values()))
 
     def test_disable_wins_over_expired_transition(self):
         b=self.ready_at_settle_deadline()

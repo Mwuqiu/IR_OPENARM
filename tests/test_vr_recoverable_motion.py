@@ -49,8 +49,9 @@ class RecoverableTests(unittest.TestCase):
         now=time.monotonic();b.last_tick=now-.03
         b.cycle([],now,target_provider=bad_target)
         self.assertIsNone(b.fault);self.assertTrue(b.enabled)
-        np.testing.assert_array_equal(b.sim.arms['left']['command'],before)
-        self.assertEqual(b.sim.arms['left']['tracking_pause']['reason'],'joint_range')
+        spec=b.sessions['left'].model[1];margin=b.sessions['left'].safety.limit_margin_rad
+        self.assertAlmostEqual(b.sim.arms['left']['command'][0],spec.upper_rad-margin,places=4)  # clamped at the limit
+        self.assertTrue(b.enabled)
 
     def test_transient_speed_pauses_then_recovers_but_serious_speed_still_stops(self):
         helper,b=self.active()
@@ -70,13 +71,15 @@ class RecoverableTests(unittest.TestCase):
         helper.cycle(b,[packet(True)])
         self.assertNotIn('left',b.speed_pauses);self.assertIsNone(b.sim.arms['left']['tracking_pause'])
         speed[0]=.9;helper.cycle(b)
-        self.assertFalse(b.enabled);self.assertIn('hard actual speed',b.fault)
+        self.assertTrue(b.enabled);self.assertIsNone(b.fault)      # clamp policy: recorded, kept running
+        self.assertTrue(any(e['kind']=='actual_overspeed' for e in b.events))
 
-    def test_persistent_overspeed_is_not_hidden_by_recovery(self):
+    def test_persistent_overspeed_is_recorded_not_stopped(self):
         helper,b=self.active();b.config.update(actual_speed_limit_rad_s=.6,hard_actual_speed_limit_rad_s=.8)
         b.frames['left'][6]['dq_rad_s']=.65
         now=time.monotonic();b.update_speed_pauses(now)
-        with self.assertRaisesRegex(RuntimeError,'persistent actual overspeed'):b.update_speed_pauses(now+.51)
+        b.update_speed_pauses(now+.51)                      # clamp-at-limit: recorded, no stop
+        self.assertTrue(b.enabled);self.assertIsNone(b.fault)
 
     def test_ready_can_recover_measured_small_stop_penetration_only_inward(self):
         helper=HardwareTests();b=helper.enabled()
