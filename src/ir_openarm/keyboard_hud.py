@@ -19,7 +19,7 @@ CLUSTERS = {'left': (('q', 'w', 'e'), ('a', 's', 'd')),
             'right': (('u', 'i', 'o'), ('j', 'k', 'l'))}
 TRANSLATE_LABEL = {(0, 1): '前', (0, -1): '后', (1, 1): '左', (1, -1): '右', (2, 1): '上', (2, -1): '下'}
 ROTATE_LABEL = {(1, 1): '前倾', (1, -1): '后仰', (0, -1): '左倾', (0, 1): '右倾', (2, 1): '左转', (2, -1): '右转'}
-MODE_LABEL = {'hold': '保持', 'gravity': '重力补偿', 'disabled': '已失能', 'enabling': '使能渐入',
+MODE_LABEL = {'hold': '保持', 'gravity': '重力补偿', 'strong': '全力矩保持', 'disabled': '已失能', 'enabling': '使能渐入',
               'moving_ready': '回准备姿态中', 'moving_zero': '回零中', 'moving_recover': '回工作区间中', 'moving_route': '示教路径中'}
 HIGHLIGHT_S = .4
 WRONG_WINDOW_S = 3.

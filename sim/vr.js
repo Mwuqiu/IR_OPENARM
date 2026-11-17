@@ -27,7 +27,7 @@ const feeds=['left_wrist','chest','right_wrist'].map(name=>({name,image:new Imag
 const panel={name:'controls',image:$('#control-texture'),texture:null,buffer:null};
 const vertex='attribute vec3 position;attribute vec2 uv;uniform mat4 projection;uniform mat4 view;varying vec2 texUV;void main(){texUV=uv;gl_Position=projection*view*vec4(position,1.0);}';
 const fragment='precision mediump float;varying vec2 texUV;uniform sampler2D screen;void main(){gl_FragColor=texture2D(screen,texUV);}';
-const activeModes={enable:'hold',gravity:'gravity',vr:'vr',hold:'hold',ready:'moving_ready',zero:'moving_zero',route:'moving_route',strong:'hold',disable:'disabled'};
+const activeModes={enable:'hold',gravity:'gravity',vr:'vr',hold:'hold',ready:'moving_ready',zero:'moving_zero',route:'moving_route',strong:'strong',disable:'disabled'};
 function hardware(){return telemetry.control?.backend==='hardware';}
 function fresh(){return connected&&receivedAt>0&&performance.now()-receivedAt<1800;}
 function can(action){return !observing&&(!desktopConsole||hardware()||['status','hold','vr','ready','stop','disable','reset_task','recalibrate','calibrate_start','calibrate_finish'].includes(action))&&fresh()&&(telemetry.control?.allowed_actions||[]).includes(action)&&(!pending||['hold','disable','input_pause'].includes(action));}
@@ -158,6 +158,7 @@ function renderStatus(){
  else if(telemetry.startup?.active)message=`${P.modes[c.mode]} · 剩余约 ${telemetry.startup.remaining_s} 秒。可随时保持或失能。`;
  else if(c.mode==='disabled')message=hardware()?(c.disabled_confirmed?'已回读确认双臂失能；没有主动支撑，夹爪未使能。':'尚未确认双臂失能，请承托并检查本地终端。'):'双臂与夹爪输出已清零，当前没有主动支撑。恢复操作请先选择“使能并保持”。';
  else if(c.mode==='gravity')message='重力补偿 + 阻尼已开启，关节不再锁定原位置。选择“保持”可锁住当前位置。';
+ else if(c.mode==='strong'&&c.strong)message=`全力矩保持：第 ${c.strong.stage}/${c.strong.stages-1} 档${c.strong.locked?'（检测到震荡，已退档并锁定）':''}${c.strong.remaining_s!=null?`，满档剩余约 ${Math.ceil(c.strong.remaining_s)} 秒后自动退回普通保持`:''}。选择其他模式退出。`;
 
 
 

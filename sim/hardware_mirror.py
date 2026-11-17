@@ -162,7 +162,7 @@ class MirrorScene:
 
     def panel(self,state,now):
         age=state.feedback_age(now)
-        mode={'hold':'保持','vr':'遥操作','gravity':'重力拖动','disabled':'已失能','fault':'故障停止','ended':'控制已结束','enabling':'使能渐入',
+        mode={'hold':'保持','vr':'遥操作','gravity':'重力拖动','strong':'全力矩保持','disabled':'已失能','fault':'故障停止','ended':'控制已结束','enabling':'使能渐入',
               'moving_ready':'前往准备姿态','moving_zero':'回零位','moving_recover':'回工作区间','moving_route':'示教路径'}.get(state.mode,state.mode)
         freshness='反馈实时' if 0<=age<=.5 else '反馈过期 · 画面冻结'
         title='离线示例 · ' if self.metadata_demo else '真机同步 · '

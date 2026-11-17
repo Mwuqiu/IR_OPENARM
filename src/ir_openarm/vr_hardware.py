@@ -220,6 +220,7 @@ class DualHardwareVR:
     STRONG_GRIP={'kp':100.,'kd':3.5,'budget':7.}
     STRONG_STAGES=(0.,.1,.25,.5,.75,1.)
     STRONG_STAGE_S=2.5
+    STRONG_LIMIT_S=300.   # at full stage: no motor temperature is decoded, so fall back to normal hold
     ROUTE_SPEED=.17         # rad/s max joint speed along a taught route
     ROUTE_ACCEL=.3          # rad/s^2
     ROUTE_PAUSE_S=1.5
@@ -353,7 +354,7 @@ class DualHardwareVR:
         self.sim.mode='moving_route'
 
     def start_strong(self,now):
-        self.strong={'stage':0,'since':now,'locked':False,'peak':{},'dq_hist':{},'note':'', 'start':now}
+        self.strong={'stage':0,'since':now,'locked':False,'peak':{},'dq_hist':{},'note':'','start':now,'full_since':None}
         self.event('strong_start',stages=list(self.STRONG_STAGES))
 
     def strong_fraction(self):
@@ -388,16 +389,25 @@ class DualHardwareVR:
                 if tau>st['peak'].get((side,i),0.):st['peak'][(side,i)]=tau
         if bad and not st['locked']:
             st['locked']=True
-            st['stage']=max(0,st['stage']-1);st['since']=now
+            st['stage']=max(0,st['stage']-1);st['since']=now;st['full_since']=None
             st['note']=f'{bad[0]} J{bad[1]} 震荡（1s内{bad[2]}次换向，dq={bad[3]:+.2f}）：退回上一档并锁定'
             for h in st['dq_hist'].values():h.clear()
             self.event('strong_oscillation',side=bad[0],joint=bad[1],flips=bad[2],dq=bad[3],stage=st['stage'])
-            print(f'最大力矩保持：{st["note"]}',flush=True)
+            print(f'全力矩保持：{st["note"]}',flush=True)
         elif not st['locked'] and st['stage']<len(self.STRONG_STAGES)-1 and now-st['since']>=self.STRONG_STAGE_S:
             st['stage']+=1;st['since']=now
+            if st['stage']==len(self.STRONG_STAGES)-1:st['full_since']=now
             self.event('strong_stage',stage=st['stage'],fraction=self.STRONG_STAGES[st['stage']],
                        peak_tau={f'{k[0]}{k[1]}':round(v,2) for k,v in st['peak'].items()})
-            print(f'最大力矩保持：第{st["stage"]}档（刚度比例 {self.STRONG_STAGES[st["stage"]]:.2f}）',flush=True)
+            print(f'全力矩保持：第{st["stage"]}档（刚度比例 {self.STRONG_STAGES[st["stage"]]:.2f}）',flush=True)
+        if st['full_since'] is not None and now-st['full_since']>self.STRONG_LIMIT_S:
+            peak={f'{k[0]}{k[1]}':round(v,2) for k,v in st['peak'].items()}
+            self.reset_targets()                 # clears strong; targets recaptured at the measured pose
+            self.sim.mode='hold'
+            msg=f'全力矩保持已满档运行 {self.STRONG_LIMIT_S:.0f} 秒（驱动不读电机温度，按时限退回）：已回到普通位置保持，使能不变。'
+            self.last_action={'id':None,'action':'strong','ok':False,'message':msg}
+            self.event('strong_expired',limit_s=self.STRONG_LIMIT_S,peak_tau=peak)
+            print(msg,flush=True)
 
     def reset_targets(self):
         self.strong=None
@@ -516,7 +526,7 @@ class DualHardwareVR:
         if self.transition is None and self.route_run is None:
             out+=['gravity','vr']+(['ready','zero'] if self.pose_moves else [])
             if self.route is not None and self.sim.mode=='hold':out+=['route']
-            if self.sim.mode=='hold' and not self.strong:out+=['strong']
+            if self.sim.mode in ('hold','gravity'):out+=['strong']
         return out
 
     def action(self,action,request_id=None,now=None):
@@ -543,8 +553,11 @@ class DualHardwareVR:
                 self.sim.mode='hold' if action=='stop' else action
                 if was_gravity and action!='gravity':self.position_ramp=now
             elif action=='strong':
-                if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
-                    raise ValueError('请等待力矩/位置刚度渐入完成')
+                if now-self.enable_time<self.config['ramp_s']:raise ValueError('请等待使能力矩渐入完成')
+                was_gravity=self.sim.mode=='gravity'
+                self.reset_targets()            # freeze at the measured pose (clears any previous strong state)
+                self.sim.mode='strong'
+                if was_gravity:self.position_ramp=now   # stiffness comes back over ramp_s, no jump
                 self.start_strong(now)
             elif action=='route':
                 if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
@@ -639,7 +652,9 @@ class DualHardwareVR:
         return True
 
     def connection_lost(self,reason='connection lost'):
-        if self.enabled:
+        # Full-torque hold is position holding: controller input loss changes nothing,
+        # so it must not knock the arms back to normal stiffness.
+        if self.enabled and self.sim.mode!='strong':
             self.action('hold')
             self.event('input_lost',reason=reason)
 
@@ -667,7 +682,7 @@ class DualHardwareVR:
                 raise RuntimeError(f'{side} J{i}: invalid/stale motor state')
             # Hold may capture an out-of-workspace measured pose. It never
             # commands a return or allows further positional travel outside it.
-            if self.sim.mode!='hold':
+            if self.sim.mode not in ('hold','strong'):
                 margin=0. if self.sim.mode=='moving_zero' else s.safety.limit_margin_rad
                 if self.sim.mode=='moving_ready':margin=0. # zero-to-ready may start on the stop
                 if self.transition:
@@ -795,7 +810,7 @@ class DualHardwareVR:
             if stops:
                 p=stops[-1];self.action('disable',p.get('request_id'),now);return
             if self.enabled and self.last_packet is not None and now-self.last_packet>self.config['connection_timeout_s']:
-                if self.sim.mode!='hold':self.connection_lost('heartbeat timeout')
+                if self.sim.mode not in ('hold','strong'):self.connection_lost('heartbeat timeout')
             for p,received in packets:
                 if interrupt():raise HardwareStop('web disable')
                 if p is None:
@@ -905,7 +920,7 @@ class DualHardwareVR:
             if self.lift:
                 # Moves only in plain hold/vr; during pose transitions, gravity
                 # drag or a motion lock it decelerates and holds its height.
-                allowed=(self.sim.mode in ('hold','vr') and self.transition is None
+                allowed=(self.sim.mode in ('hold','vr','strong') and self.transition is None
                          and not self.motion_inhibit)
                 lift_cmd,self.lift_row=self.lift.prepare(now,dt,allowed)
             validate_done=time.monotonic()
@@ -974,7 +989,8 @@ class DualHardwareVR:
             'gravity_enabled':self.enabled,'allowed_actions':self.allowed_actions(),
             'last_action':self.last_action,'fault':self.fault,'soft_fault':self.soft_fault,'local_authorized':self.authorized,
             'motion_inhibit':self.motion_inhibit,'route_available':self.route is not None,
-            'strong':None if not self.strong else {'stage':self.strong['stage'],'stages':len(self.STRONG_STAGES),'locked':self.strong['locked'],'note':self.strong['note']},
+            'strong':None if not self.strong else {'stage':self.strong['stage'],'stages':len(self.STRONG_STAGES),'locked':self.strong['locked'],'note':self.strong['note'],
+                'remaining_s':None if self.strong['full_since'] is None else max(0.,self.STRONG_LIMIT_S-(time.monotonic()-self.strong['full_since']))},
             'disabled_confirmed':self.disable_confirmed,'gripper_enabled':bool(self.grippers) and self.enabled}
         result['control']['disable_errors']=list(self.last_disable_errors)
         result['control']['effort_warnings']=list(self.effort_warnings)

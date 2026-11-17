@@ -22,16 +22,60 @@ class StrongTests(unittest.TestCase):
     def last_cmd(self, side, i):
         return [c for c in self.b.sessions[side].bus.commands if c[0][0] == i][-1][0]
 
-    def test_only_offered_in_hold_and_exit_restores_normal_limits(self):
+    def test_independent_mode_offered_from_hold_and_gravity_and_left_by_other_modes(self):
         b = self.b
         self.assertIn('strong', b.allowed_actions())
         b.action('strong', now=self.now)
         self.assertTrue(b.last_action['ok'])
+        self.assertEqual(b.sim.mode, 'strong')
         self.assertIsNotNone(b.strong)
         self.assertNotIn('strong', b.allowed_actions())
-        b.action('hold', now=self.now)
+        for leave, mode in (('hold', 'hold'), ('gravity', 'gravity'), ('vr', 'vr')):
+            b.action('strong', now=self.now) if b.sim.mode != 'strong' else None
+            self.assertEqual(b.sim.mode, 'strong')
+            b.action(leave, now=self.now)
+            self.assertEqual(b.sim.mode, mode)
+            self.assertIsNone(b.strong)
+            self.assertIsNone(b.grippers.strong)
+            if mode in ('gravity', 'vr'):
+                b.action('hold', now=self.now)
+        # gravity -> strong is allowed (arms are hand-posed in gravity mode)
+        b.action('gravity', now=self.now)
+        self.assertIn('strong', b.allowed_actions())
+        b.action('strong', now=self.now)
+        self.assertEqual(b.sim.mode, 'strong')
+
+    def test_controller_input_loss_does_not_drop_strong_mode(self):
+        b = self.b
+        b.action('strong', now=self.now)
+        b.connection_lost('controller tracking lost')
+        self.assertEqual(b.sim.mode, 'strong')
+        self.assertIsNotNone(b.strong)
+        b.last_packet = self.now - 10          # heartbeat timeout path
+        self.tick(5)
+        self.assertEqual(b.sim.mode, 'strong')
+
+    def test_lift_stays_available_in_strong_mode(self):
+        b = self.b
+        b.action('strong', now=self.now)
+        self.tick(3)
+        self.assertEqual(b.sim.mode, 'strong')
+
+    def test_time_limit_at_full_stage_returns_to_plain_hold_without_disabling(self):
+        b = self.b
+        b.STRONG_LIMIT_S = 1.
+        b.action('strong', now=self.now)
+        self.tick(int((b.STRONG_STAGE_S * (len(b.STRONG_STAGES) - 1) + .3) * 60))   # just reached full stage
+        self.assertEqual(b.strong['stage'], len(b.STRONG_STAGES) - 1)
+        self.assertEqual(b.sim.mode, 'strong')
+        self.assertIsNotNone(b.status()['control']['strong']['remaining_s'])
+        self.tick(int(2 * 60))
+        self.assertEqual(b.sim.mode, 'hold')
         self.assertIsNone(b.strong)
-        self.assertIsNone(b.grippers.strong)
+        self.assertTrue(b.enabled)
+        self.assertIsNone(b.fault)
+        self.assertIn('strong_expired', [e['kind'] for e in b.events])
+        self.assertIn('秒', b.last_action['message'])
 
     def test_stages_raise_gains_and_caps_to_peak_without_disabling(self):
         b = self.b

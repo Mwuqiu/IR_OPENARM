@@ -7,13 +7,13 @@ const actions=[
  {id:'ready',title:'进入准备姿态',hint:'平滑到达双臂 VR 起始姿态',icon:'03'},
  {id:'vr',title:'VR 遥操作',hint:'先校准位置，再按住内侧握把键跟随',icon:'04'},
  {id:'route',title:'执行示教路径',hint:'初始姿态→抓取姿态，需先手动到初始姿态',icon:'RT'},
- {id:'strong',title:'最大力矩保持',hint:'分档加刚度，震荡自动退档；按“保持当前位置”退出',icon:'MAX'},
+ {id:'strong',title:'全力矩保持',hint:'分档加满刚度与力矩，原地不动；选其他模式退出',icon:'MAX'},
  {id:'zero',title:'回到零位',hint:'空场景专用，平滑回到模型零位',icon:'05'},
  {id:'hold',title:'保持当前位置',hint:'停止跟随或过渡，保留主动支撑',icon:'06'},
  {id:'disable',title:'双臂失能',hint:'输出清零，手臂将失去支撑',icon:'OFF'},
  {id:'reset_task',title:'重置方块',hint:'恢复物体，不改变机械臂姿态',icon:'TASK'}
 ];
-const modes={hold:'位置保持',gravity:'重力补偿',vr:'VR 遥操作',moving_ready:'前往准备姿态',moving_zero:'平滑回零',moving_route:'示教路径中',disabled:'已失能'};
+const modes={hold:'位置保持',gravity:'重力补偿',vr:'VR 遥操作',moving_ready:'前往准备姿态',moving_zero:'平滑回零',moving_route:'示教路径中',strong:'全力矩保持',disabled:'已失能'};
 const spec={width:1.6,height:.62,x:0,y:-.30,z:-1.35};
 // Pointing alone must not release the clutch. Capture an actual UI click,
 // then require releasing both controls away from the panel before rearming.
