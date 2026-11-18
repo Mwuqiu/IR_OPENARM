@@ -220,7 +220,7 @@ class DualHardwareVR:
     STRONG_GRIP={'kp':100.,'kd':3.5,'budget':7.}
     STRONG_STAGES=(0.,.1,.25,.5,.75,1.)
     STRONG_STAGE_S=2.5
-    STRONG_LIMIT_S=300.   # at full stage: no motor temperature is decoded, so fall back to normal hold
+    STRONG_LIMIT_S=1800.  # at full stage: no motor temperature is decoded, so fall back to normal hold
     ROUTE_SPEED=.17         # rad/s max joint speed along a taught route
     ROUTE_ACCEL=.3          # rad/s^2
     ROUTE_PAUSE_S=1.5
@@ -948,7 +948,7 @@ class DualHardwareVR:
             if stops:
                 p=stops[-1];self.action('disable',p.get('request_id'),now);return
             if self.enabled and self.last_packet is not None and now-self.last_packet>self.config['connection_timeout_s']:
-                if self.sim.mode not in ('hold','strong'):self.connection_lost('heartbeat timeout')
+                if self.sim.mode not in ('hold','strong','moving_route'):self.connection_lost('heartbeat timeout')   # a console-started route needs no controller stream
             for p,received in packets:
                 if interrupt():raise HardwareStop('web disable')
                 if p is None:

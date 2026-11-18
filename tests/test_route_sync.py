@@ -89,6 +89,17 @@ class SyncRouteTests(unittest.TestCase):
         for sd in SIDES:
             np.testing.assert_allclose(log[-1][1][sd], s[sd], atol=math.radians(.8))
 
+    def test_console_route_survives_stale_controller_heartbeat(self):
+        r, s, e = self.route()
+        self.b.load_route(r)
+        self.b.last_packet = self.now - 30.      # operator's controller stream went quiet long ago
+        log = self.run_route()
+        self.assertEqual(self.b.sim.mode, 'gravity')
+        self.assertTrue(self.b.enabled)
+        last_moving = [x for x in log if x[2] == 'moving_route'][-1]
+        for sd in SIDES:
+            np.testing.assert_allclose(last_moving[1][sd], e[sd], atol=math.radians(.6))
+
     def test_invalid_rejected(self):
         b = self.b
         z = [[0] * 7, [0] * 7]
