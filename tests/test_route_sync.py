@@ -113,6 +113,28 @@ class SyncRouteTests(unittest.TestCase):
         first_move = next(k for k, e in enumerate(log) if max(abs(np.array(e[1]['left']) - np.array(log[0][1]['left']))) > .01)
         self.assertTrue(all(abs(e[3][i] - open_pos[i]) < .03 for e in log[first_move:] for i in (0, 1)))
 
+    def test_stalled_gripper_does_not_block_arms(self):
+        b = self.b
+        r, end_l, end_r = self.build()
+        r['grip'] = {s: [1] * len(r['grip'][s]) for s in r['grip']}
+        b.load_route(r)
+        bus = b.sessions['left'].bus
+        orig = bus.positions[8]
+        class Pin(dict):
+            pass
+        # freeze the left gripper where it is: emulate an obstruction
+        step = b.sessions['left'].bus.__class__
+        frozen = bus.positions[8]
+        real_cycle = b.cycle
+        def cycle(*a, **k):
+            bus.positions[8] = frozen
+            return real_cycle(*a, **k)
+        b.cycle = cycle
+        log = self.run_route(b)
+        self.assertEqual(b.sim.mode, 'hold')
+        self.assertTrue(b.last_action['ok'], b.last_action)
+        np.testing.assert_allclose(np.array(log[-1][1]['left']), end_l, atol=math.radians(.6))
+
     def test_invalid_sync_route_rejected(self):
         b = self.b
         with self.assertRaises(ValueError):

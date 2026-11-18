@@ -289,16 +289,30 @@ class DualHardwareVR:
             run['offset'][s]=meas-R['q'][s][0]
         self.route_run=run
 
+    GRIP_STALL_S=2.
     def _sync_grip_wait(self,run,goal,now):
-        """Command grippers to goal; True once all reached. Timeout aborts to hold (no disable)."""
+        """Command grippers to goal; True once every gripper reached it or is stalled against
+        something (no motion for GRIP_STALL_S while still short of the goal): then the arms
+        may start while the open command stays on. Timeout aborts to hold (no disable)."""
         if not self.grippers:return True
         for sd in SIDES:self.grippers.route_goal[sd]=goal[sd]
         waited=now-run['stage_start']
-        if waited>self.ROUTE_GRIP_TIMEOUT_S:
+        track=run.setdefault('grip_track',{})
+        done=True
+        for sd in SIDES:
+            if self.grippers.route_reached(sd):continue
+            q=self.grippers.rows[sd]['angle_rad'];ref=track.get(sd)
+            if ref is None or abs(q-ref[0])>.003:track[sd]=(q,now);done=False;continue
+            if now-ref[1]<self.GRIP_STALL_S:done=False
+            elif not run.setdefault('stall_logged',{}).get(sd):
+                run['stall_logged'][sd]=True
+                self.event('route_grip_stalled',side=sd,angle_rad=q,goal=goal[sd])
+                print(f'{sd}夹爪在{math.degrees(q):.1f}°处被顶住，保持张开指令并继续动作。',flush=True)
+        if waited>self.ROUTE_GRIP_TIMEOUT_S and not done:
             stuck=[sd for sd in SIDES if not self.grippers.route_reached(sd)]
             self.route_abort(f'示教路径中止：{"、".join(stuck)}夹爪未能在{self.ROUTE_GRIP_TIMEOUT_S:.0f}秒内到位；双臂已原地保持，使能不变。',now)
             return None
-        return waited>=.3 and all(self.grippers.route_reached(sd) for sd in SIDES)
+        return waited>=.3 and done
 
     def advance_sync_route(self,now):
         run=self.route_run;R=self.route_active
