@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """通过运行中的 vr_real 控制升降（串口被 vr_real 占用时用这个，不抢串口）。
 
-↑/W 按住上升，↓/S 按住下降，松开即停（vr_real 保持高度），空格急停，Q 退出。
+↑/W 按住上升，↓/S 按住下降；终端按键重复有约 0.5 s 初始延迟，故松手后最多续走 0.8 s，
+空格可立即停。Q 退出。若嫌续走久，用空格精确停位。
 上升时监控双臂力矩：任一关节超过阈值就自动停止上升（不失能、不改模式），仍可下降。
 用法: .venv/bin/python scripts/lift_via_vr.py [--j1 16] [--j4 22] [--j6 3.5]
 注意：退出时 /ws 断开，vr_real 会把模式切成 hold；若要继续满力矩，退出后再触发 strong。
@@ -50,7 +51,7 @@ async def main(a):
                 for k in keys():
                     if k == 'quit': return
                     if k == 'stop': direction = None; hold_until = 0
-                    else: direction = k; hold_until = time.time() + .25
+                    else: direction = k; hold_until = time.time() + .8   # bridge the terminal key-repeat initial delay (~0.5 s)
                 if direction and time.time() > hold_until: direction = None
                 r = last()
                 if r:
