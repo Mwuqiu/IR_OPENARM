@@ -823,7 +823,11 @@ class DualHardwareVR:
                     continue
                 if not isinstance(p,dict) or not isinstance(p.get('session'),str):
                     self.connection_lost('invalid packet');continue
-                self.last_packet=now
+                # Only controller pose packets prove the operator's input link is alive.
+                # Console actions (route/hold/...) must NOT refresh this timer: a console
+                # command starts no ongoing stream, and treating it as a heartbeat makes
+                # any console-triggered motion abort 0.8 s later as a false input loss.
+                if 'action' not in p:self.last_packet=now
                 if 'action' in p:
                     was_enabled=self.enabled
                     self.action(p['action'],p.get('request_id'),now)
