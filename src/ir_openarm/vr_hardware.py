@@ -265,11 +265,15 @@ class DualHardwareVR:
         self.route={'name':route.get('name','route'),'sync':True,'q':q,'grip':g,'s':sv,
                     'start_q':{s:q[s][0] for s in SIDES},'end_q':{s:q[s][-1] for s in SIDES},
                     'end_mode':route.get('end_mode','hold'),
+                    'back':{'q':{sd:q[sd][::-1].copy() for sd in SIDES},'grip':{sd:[1]*n for sd in SIDES},   # open first, stay open
+                            's':sv.copy(),'end_mode':'hold'},
                     'lift_raw':None if lift is None else float(lift),
                     'lift_tol':float(route.get('lift_tolerance_rad',.5))}
 
-    def start_sync_route(self,now):
-        R=self.route
+    def start_sync_route(self,now,back=False):
+        R=dict(self.route)
+        if back:R.update(self.route['back'])
+        self.route_active=R
         run={'sync':True,'index':0,'start':None,'stage_start':now,'q':R['q'],'grip':R['grip'],'s':R['s'],
              'range':{s:(np.minimum(np.array([self.sessions[s].model[i].lower_rad for i in IDS]),R['q'][s].min(axis=0)),
                          np.maximum(np.array([self.sessions[s].model[i].upper_rad for i in IDS]),R['q'][s].max(axis=0))) for s in SIDES},
@@ -297,7 +301,7 @@ class DualHardwareVR:
         return waited>=.3 and all(self.grippers.route_reached(sd) for sd in SIDES)
 
     def advance_sync_route(self,now):
-        run=self.route_run;R=self.route
+        run=self.route_run;R=self.route_active
         if run['start'] is None:           # open the grippers first, arms stay put
             ok=self._sync_grip_wait(run,{sd:'open' if R['grip'][sd][0] else 'closed' for sd in SIDES},now)
             if ok is None:return
@@ -331,14 +335,14 @@ class DualHardwareVR:
         ds=np.abs(np.diff(q,axis=0)).max(axis=1)
         return {'side':side,'q':q,'s':np.concatenate([[0.],np.cumsum(ds)]),'grip':{sd:int(grip[sd]) for sd in SIDES}}
 
-    def route_start_error(self,phases=None):
+    def route_start_error(self,phases=None,back=False):
         """Per-side max joint error (rad) between the measured pose and the pose the
         route starts from."""
         if self.route.get('sync') and phases is None:
             out={}
             for s in SIDES:
                 meas=np.array([self.frames[s][i]['q_rad'] for i in IDS])
-                out[s]=float(np.max(np.abs(meas-self.route['q'][s][0])))
+                out[s]=float(np.max(np.abs(meas-(self.route['back']['q'] if back else self.route['q'])[s][0])))
             return out
         out={}
         for ph in (phases or self.route['phases']):
@@ -659,13 +663,13 @@ class DualHardwareVR:
                     if d>self.route['lift_tol']:
                         raise ValueError(f'升降高度与示教时不一致（电机角差 {d:.2f} rad，允许 {self.route["lift_tol"]:.2f}）：请先把升降调回示教高度')
                 phases=None if self.route.get('sync') else (self.route['back_phases'] if action=='route_back' else self.route['phases'])
-                err=self.route_start_error(phases)
+                err=self.route_start_error(phases,back=action=='route_back')
                 worst=max(err.values())
                 if worst>self.ROUTE_APPROACH_MAX:
                     side=max(err,key=err.get)
                     raise ValueError(f'{side} 臂离示教起点太远（最大偏差 {math.degrees(worst):.1f}°，自动并入上限 {math.degrees(self.ROUTE_APPROACH_MAX):.0f}°）：请先手动回到初始姿态附近')
                 self.reset_targets()
-                if self.route.get('sync'):self.start_sync_route(now)
+                if self.route.get('sync'):self.start_sync_route(now,back=action=='route_back')
                 else:self.start_route(now,phases)
                 self.sim.mode='moving_route'
                 self.event('route_start',name=self.route['name'],direction='back' if action=='route_back' else 'forward',

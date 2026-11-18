@@ -44,9 +44,9 @@ class SyncRouteTests(unittest.TestCase):
         return {'schema': 2, 'sync': True, 'name': 't', 'q': {s: q[s].tolist() for s in q}, 'grip': grip,
                 'lift_raw_angle_rad_at_teach': None}, end_l, end_r
 
-    def run_route(self, b, seconds=120, hz=60.):
+    def run_route(self, b, seconds=120, hz=60., action='route'):
         clock = [self.now]
-        b.action('route', now=clock[0])
+        b.action(action, now=clock[0])
         assert b.last_action['ok'], b.last_action
         log = []
         for _ in range(int(seconds * hz)):
@@ -57,6 +57,7 @@ class SyncRouteTests(unittest.TestCase):
                         b.sim.mode, [b.sessions[s].bus.positions[8] for s in ('left', 'right')]))
             if b.route_run is None:
                 break
+        self.now = clock[0]
         return log
 
     def test_both_arms_move_together_and_reach_end(self):
@@ -95,6 +96,22 @@ class SyncRouteTests(unittest.TestCase):
         self.assertEqual(b.sim.mode, 'gravity')
         self.assertTrue(b.enabled)
         self.assertTrue(b.last_action['ok'])
+
+    def test_route_back_opens_first_then_returns_to_start(self):
+        b = self.b
+        r, end_l, end_r = self.build()
+        r['grip'] = {s: [1] * len(r['grip'][s]) for s in r['grip']}
+        b.load_route(r)
+        start = {s: np.array([b.sessions[s].bus.positions[i] for i in IDS]) for s in ('left', 'right')}
+        self.run_route(b)
+        log = self.run_route(b, action='route_back')
+        self.assertEqual(b.sim.mode, 'hold')
+        self.assertTrue(b.last_action['ok'], b.last_action)
+        for s in ('left', 'right'):
+            np.testing.assert_allclose(np.array(log[-1][1][s]), start[s], atol=math.radians(.6))
+        open_pos = log[-1][3]
+        first_move = next(k for k, e in enumerate(log) if max(abs(np.array(e[1]['left']) - np.array(log[0][1]['left']))) > .01)
+        self.assertTrue(all(abs(e[3][i] - open_pos[i]) < .03 for e in log[first_move:] for i in (0, 1)))
 
     def test_invalid_sync_route_rejected(self):
         b = self.b
