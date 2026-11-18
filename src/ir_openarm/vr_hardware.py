@@ -249,6 +249,7 @@ class DualHardwareVR:
         for ph in reversed(phases):
             back.append(self._route_phase(ph['side'],ph['q'][::-1].copy(),ph['grip']))
         self.route={'name':route.get('name','route'),'phases':phases,'back_phases':back,
+                    'strong_pd':bool(route.get('strong_pd')),
                     'lift_raw':None if lift is None else float(lift),
                     'lift_tol':float(route.get('lift_tolerance_rad',.5))}
 
@@ -281,6 +282,7 @@ class DualHardwareVR:
         self.route={'name':route.get('name','route'),'sync':True,
                     'fwd':self._sync_plan(P,ev,g0,route.get('end_mode','hold')),
                     'back':self._sync_plan({sd:P[sd][::-1].copy() for sd in SIDES},rev_ev,g_end,'hold'),
+                    'strong_pd':bool(route.get('strong_pd')),
                     'lift_raw':None if lift is None else float(lift),
                     'lift_tol':float(route.get('lift_tolerance_rad',.5))}
 
@@ -293,6 +295,8 @@ class DualHardwareVR:
              'offset':{sd:np.array([self.frames[sd][i]['q_rad'] for i in IDS])-plan['P'][sd][0] for sd in SIDES},
              'range':{sd:(np.minimum(np.array([self.sessions[sd].model[i].lower_rad for i in IDS]),plan['P'][sd].min(axis=0)),
                           np.maximum(np.array([self.sessions[sd].model[i].upper_rad for i in IDS]),plan['P'][sd].max(axis=0))) for sd in SIDES}}
+        if self.route.get('strong_pd') and self.grippers:
+            self.grippers.strong={'kp':self.STRONG_GRIP['kp'],'kd':self.STRONG_GRIP['kd'],'budget':self.STRONG_GRIP['budget']}
         self.route_run=run
 
     GRIP_STALL_S=2.
@@ -365,6 +369,7 @@ class DualHardwareVR:
                 if now-run['stage_start']<(self.ROUTE_PAUSE_S if run['seg']==nseg-1 else .3):return
                 if run['seg']==nseg-1:
                     self.route_run=None;self.sim.mode=plan['end_mode']
+                    if self.grippers and self.grippers.strong and not self.strong:self.grippers.strong=None
                     if self.grippers:self.grippers.capture()
                     self.last_action={'id':None,'action':'route','ok':True,
                                       'message':'示教路径执行完毕：已进入'+('重力补偿' if self.sim.mode=='gravity' else '位置保持')}
@@ -844,8 +849,10 @@ class DualHardwareVR:
             step_cap=max(.001,self.config['target_speed_rad_s']*dt*1.05)
             q=float(np.clip(q,self.previous[side][i-1]-step_cap,self.previous[side][i-1]+step_cap))
             leash=self.config['tracking_error_rad']
-            if self.strong:
-                skp,_,scap=self.strong_gains(i);leash=max(leash,scap/max(skp,1e-6))
+            route_strong=self.route_run and self.route.get('strong_pd')
+            if self.strong or route_strong:
+                skp,_,scap=self.strong_gains(i) if self.strong else (self.STRONG_KP[i-1],self.STRONG_KD[i-1],self.STRONG_CAP[i-1])
+                leash=max(leash,scap/max(skp,1e-6))
             error=q-row['q_rad']
             leashed=False
             if abs(error)>leash:
@@ -858,14 +865,15 @@ class DualHardwareVR:
             motor_q=float(np.clip(spec.joint_to_motor(q),-12.5,12.5))   # re-encode AFTER the clamps
             kp=float(self.config['kp'][i-1])*stiffness
             kd=float(self.config['kd'][i-1])
-            if self.strong:
-                skp,skd,_=self.strong_gains(i);kp=skp*stiffness;kd=skd
+            if self.strong or route_strong:
+                skp,skd,_=self.strong_gains(i) if self.strong else (self.STRONG_KP[i-1],self.STRONG_KD[i-1],self.STRONG_CAP[i-1])
+                kp=skp*stiffness;kd=skd
             # Blend when switching out of gravity drag; no instantaneous
             # increase from partial drag compensation to position holding.
             ff_scale=drag_scales[i-1]+stiffness*(scales[i-1]-drag_scales[i-1])
             ff=ramp*ff_scale*g[i]
             pd=kp*(q-row['q_rad'])+kd*(v-row['dq_rad_s'])
-            cap=self.STRONG_CAP[i-1] if self.strong else s.config['torque_limit_nm'][i-1]
+            cap=self.STRONG_CAP[i-1] if (self.strong or route_strong) else s.config['torque_limit_nm'][i-1]
             kp,kd,ff,pd,limited=saturate(kp,kd,ff,pd,cap)
             pending.append((i,kp,kd,motor_q,v/spec.direction,ff/spec.direction))
             rows[str(i)]={**row,'target_rad':q,'target_velocity_rad_s':v,'leash_clamped':leashed,'actual_overspeed':overspeed,'kp':kp,'kd':kd,
