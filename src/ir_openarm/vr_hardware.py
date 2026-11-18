@@ -264,12 +264,13 @@ class DualHardwareVR:
         lift=route.get('lift_raw_angle_rad_at_teach')
         self.route={'name':route.get('name','route'),'sync':True,'q':q,'grip':g,'s':sv,
                     'start_q':{s:q[s][0] for s in SIDES},'end_q':{s:q[s][-1] for s in SIDES},
+                    'end_mode':route.get('end_mode','hold'),
                     'lift_raw':None if lift is None else float(lift),
                     'lift_tol':float(route.get('lift_tolerance_rad',.5))}
 
     def start_sync_route(self,now):
         R=self.route
-        run={'sync':True,'index':0,'start':now,'q':R['q'],'grip':R['grip'],'s':R['s'],
+        run={'sync':True,'index':0,'start':None,'stage_start':now,'q':R['q'],'grip':R['grip'],'s':R['s'],
              'range':{s:(np.minimum(np.array([self.sessions[s].model[i].lower_rad for i in IDS]),R['q'][s].min(axis=0)),
                          np.maximum(np.array([self.sessions[s].model[i].upper_rad for i in IDS]),R['q'][s].max(axis=0))) for s in SIDES},
              'hold':{s:a['command'].copy() for s,a in self.sim.arms.items()}}
@@ -284,14 +285,31 @@ class DualHardwareVR:
             run['offset'][s]=meas-R['q'][s][0]
         self.route_run=run
 
+    def _sync_grip_wait(self,run,goal,now):
+        """Command grippers to goal; True once all reached. Timeout aborts to hold (no disable)."""
+        if not self.grippers:return True
+        for sd in SIDES:self.grippers.route_goal[sd]=goal[sd]
+        waited=now-run['stage_start']
+        if waited>self.ROUTE_GRIP_TIMEOUT_S:
+            stuck=[sd for sd in SIDES if not self.grippers.route_reached(sd)]
+            self.route_abort(f'示教路径中止：{"、".join(stuck)}夹爪未能在{self.ROUTE_GRIP_TIMEOUT_S:.0f}秒内到位；双臂已原地保持，使能不变。',now)
+            return None
+        return waited>=.3 and all(self.grippers.route_reached(sd) for sd in SIDES)
+
     def advance_sync_route(self,now):
         run=self.route_run;R=self.route
+        if run['start'] is None:           # open the grippers first, arms stay put
+            ok=self._sync_grip_wait(run,{sd:'open' if R['grip'][sd][0] else 'closed' for sd in SIDES},now)
+            if ok is None:return
+            for sd,a in self.sim.arms.items():a['velocity'][:]=0.;a['command']=run['hold'][sd].copy()
+            if not ok:self.sim.mode='moving_route';return
+            run['start']=now
         t=now-run['start']
         if t>=run['T']+self.ROUTE_PAUSE_S:
-            self.route_run=None;self.sim.mode='hold'
-            if self.grippers:self.grippers.capture()
             for a in self.sim.arms.values():a['velocity'][:]=0.
-            self.last_action={'id':None,'action':'route','ok':True,'message':'示教路径执行完毕：已在抓取姿态保持'}
+            self.route_run=None;self.sim.mode=R.get('end_mode','hold')
+            if self.grippers:self.grippers.capture()
+            self.last_action={'id':None,'action':'route','ok':True,'message':'示教路径执行完毕：已进入'+('重力补偿' if self.sim.mode=='gravity' else '位置保持')}
             self.event('route_done',name=self.route['name'],duration_s=now-run['start'])
             print(self.last_action['message'],flush=True)
             return

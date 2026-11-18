@@ -78,6 +78,24 @@ class SyncRouteTests(unittest.TestCase):
                    for a_, b_ in zip(log, log[1:]))
         self.assertLessEqual(peak, b.ROUTE_SPEED * 1.1)
 
+    def test_grippers_open_before_arms_move_and_end_in_gravity(self):
+        b = self.b
+        r, end_l, end_r = self.build()
+        r['grip'] = {'left': [1] * len(r['grip']['left']), 'right': [1] * len(r['grip']['right'])}
+        r['end_mode'] = 'gravity'
+        b.load_route(r)
+        start_q = {s: [b.sessions[s].bus.positions[i] for i in IDS] for s in ('left', 'right')}
+        log = self.run_route(b)
+        # arms did not move until both grippers had opened
+        first_move = next(k for k, e in enumerate(log) if max(abs(np.array(e[1]['left']) - np.array(start_q['left']))) > .01)
+        open_pos = log[-1][3]
+        self.assertTrue(all(abs(e[3][i] - open_pos[i]) < .03 for e in log[first_move:] for i in (0, 1)),
+                        'arms moved before grippers reached open')
+        self.assertGreater(log[first_move][0] - log[0][0], .3)
+        self.assertEqual(b.sim.mode, 'gravity')
+        self.assertTrue(b.enabled)
+        self.assertTrue(b.last_action['ok'])
+
     def test_invalid_sync_route_rejected(self):
         b = self.b
         with self.assertRaises(ValueError):
