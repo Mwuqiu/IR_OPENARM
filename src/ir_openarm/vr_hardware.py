@@ -252,97 +252,128 @@ class DualHardwareVR:
                     'lift_raw':None if lift is None else float(lift),
                     'lift_tol':float(route.get('lift_tolerance_rad',.5))}
 
+    def _sync_plan(self,P,events,start_grip,end_mode):
+        S={sd:np.concatenate([[0.],np.cumsum(np.abs(np.diff(P[sd],axis=0)).max(axis=1))]) for sd in SIDES}
+        stops=sorted(((float(e['u']),sd,int(e['goal'])) for sd in SIDES for e in events[sd]))
+        return {'P':P,'S':S,'Smax':max(float(S[sd][-1]) for sd in SIDES),'stops':stops,
+                'start_grip':dict(start_grip),'end_mode':end_mode}
+
     def _load_sync_route(self,route):
-        q={s:np.array(route['q'][s],dtype=float) for s in SIDES}
-        g={s:[int(x) for x in route['grip'][s]] for s in SIDES}
-        n=len(q['left'])
-        if any(q[s].shape!=(n,7) or len(g[s])!=n or n<2 for s in SIDES) or not all(np.isfinite(q[s]).all() for s in SIDES):
+        """schema 2 sync: per-arm joint paths advanced by one shared progress p in [0,1]
+        (both arms move at the same time); grippers open/close at the progress where the
+        demonstration did, both arms stop there until the gripper has arrived."""
+        P={sd:np.array(route['paths'][sd],dtype=float) for sd in SIDES}
+        if any(P[sd].ndim!=2 or P[sd].shape[1]!=7 or len(P[sd])<2 or not np.isfinite(P[sd]).all() for sd in SIDES):
             raise ValueError('invalid sync route')
-        ds={s:np.abs(np.diff(q[s],axis=0)).max(axis=1) for s in SIDES}
-        if max(ds[s].max() for s in SIDES)>math.radians(3.):raise ValueError('sync route has a gap larger than 3 degrees')
-        sv=np.concatenate([[0.],np.cumsum(np.maximum(ds['left'],ds['right']))])   # shared arclength
+        if max(np.abs(np.diff(P[sd],axis=0)).max() for sd in SIDES)>math.radians(3.):
+            raise ValueError('sync route has a gap larger than 3 degrees')
+        ev={sd:[{'u':float(e['u']),'goal':int(e['goal'])} for e in route.get('events',{}).get(sd,[])] for sd in SIDES}
+        if any(not 0.<e['u']<1. or e['goal'] not in (0,1) for sd in SIDES for e in ev[sd]):
+            raise ValueError('invalid gripper event in sync route')
+        g0={sd:int(route['start_grip'][sd]) for sd in SIDES}
+        rev_ev={};g_end={}
+        for sd in SIDES:
+            states=[g0[sd]]+[e['goal'] for e in sorted(ev[sd],key=lambda e:e['u'])]
+            g_end[sd]=states[-1]
+            srt=sorted(ev[sd],key=lambda e:e['u'])
+            rev_ev[sd]=[{'u':1.-e['u'],'goal':states[k]} for k,e in enumerate(srt)][::-1]   # state before each event
         lift=route.get('lift_raw_angle_rad_at_teach')
-        self.route={'name':route.get('name','route'),'sync':True,'q':q,'grip':g,'s':sv,
-                    'start_q':{s:q[s][0] for s in SIDES},'end_q':{s:q[s][-1] for s in SIDES},
-                    'end_mode':route.get('end_mode','hold'),
-                    'back':{'q':{sd:q[sd][::-1].copy() for sd in SIDES},'grip':{sd:[1]*n for sd in SIDES},   # open first, stay open
-                            's':sv.copy(),'end_mode':'hold'},
+        self.route={'name':route.get('name','route'),'sync':True,
+                    'fwd':self._sync_plan(P,ev,g0,route.get('end_mode','hold')),
+                    'back':self._sync_plan({sd:P[sd][::-1].copy() for sd in SIDES},rev_ev,g_end,'hold'),
                     'lift_raw':None if lift is None else float(lift),
                     'lift_tol':float(route.get('lift_tolerance_rad',.5))}
 
     def start_sync_route(self,now,back=False):
-        R=dict(self.route)
-        if back:R.update(self.route['back'])
-        self.route_active=R
-        run={'sync':True,'index':0,'start':None,'stage_start':now,'q':R['q'],'grip':R['grip'],'s':R['s'],
-             'range':{s:(np.minimum(np.array([self.sessions[s].model[i].lower_rad for i in IDS]),R['q'][s].min(axis=0)),
-                         np.maximum(np.array([self.sessions[s].model[i].upper_rad for i in IDS]),R['q'][s].max(axis=0))) for s in SIDES},
-             'hold':{s:a['command'].copy() for s,a in self.sim.arms.items()}}
-        S=float(R['s'][-1]);v=self.ROUTE_SPEED;a_=self.ROUTE_ACCEL
-        if S<v*v/a_:v=math.sqrt(S*a_)
-        ta=v/a_;da=v*v/(2*a_);run['v']=v;run['ta']=ta;run['da']=da
-        run['T']=2*ta+(S-2*da)/v if S>2*da else 2*ta
-        # approach: blend from measured pose into the sync start over the first 0.1 rad
-        run['offset']={}
-        for s in SIDES:
-            meas=np.array([self.frames[s][i]['q_rad'] for i in IDS])
-            run['offset'][s]=meas-R['q'][s][0]
+        plan=self.route['back' if back else 'fwd']
+        bounds=[0.]+[st[0] for st in plan['stops']]+[1.]
+        run={'sync':True,'plan':plan,'bounds':bounds,'seg':0,'stage':'grip','stage_start':now,'start':now,
+             'goal':dict(plan['start_grip']),'grip_track':{},'stall_logged':{},
+             'cur':{sd:a['command'].copy() for sd,a in self.sim.arms.items()},
+             'offset':{sd:np.array([self.frames[sd][i]['q_rad'] for i in IDS])-plan['P'][sd][0] for sd in SIDES},
+             'range':{sd:(np.minimum(np.array([self.sessions[sd].model[i].lower_rad for i in IDS]),plan['P'][sd].min(axis=0)),
+                          np.maximum(np.array([self.sessions[sd].model[i].upper_rad for i in IDS]),plan['P'][sd].max(axis=0))) for sd in SIDES}}
         self.route_run=run
 
     GRIP_STALL_S=2.
     def _sync_grip_wait(self,run,goal,now):
         """Command grippers to goal; True once every gripper reached it or is stalled against
-        something (no motion for GRIP_STALL_S while still short of the goal): then the arms
-        may start while the open command stays on. Timeout aborts to hold (no disable)."""
+        something (no motion for GRIP_STALL_S while short of the goal). Timeout aborts to hold
+        (no disable)."""
         if not self.grippers:return True
-        for sd in SIDES:self.grippers.route_goal[sd]=goal[sd]
+        for sd in SIDES:self.grippers.route_goal[sd]='open' if goal[sd] else 'closed'
         waited=now-run['stage_start']
-        track=run.setdefault('grip_track',{})
+        track=run['grip_track']
         done=True
         for sd in SIDES:
             if self.grippers.route_reached(sd):continue
             q=self.grippers.rows[sd]['angle_rad'];ref=track.get(sd)
             if ref is None or abs(q-ref[0])>.003:track[sd]=(q,now);done=False;continue
             if now-ref[1]<self.GRIP_STALL_S:done=False
-            elif not run.setdefault('stall_logged',{}).get(sd):
+            elif not run['stall_logged'].get(sd):
                 run['stall_logged'][sd]=True
                 self.event('route_grip_stalled',side=sd,angle_rad=q,goal=goal[sd])
-                print(f'{sd}夹爪在{math.degrees(q):.1f}°处被顶住，保持张开指令并继续动作。',flush=True)
+                print(f'{sd}夹爪在{math.degrees(q):.1f}°处被顶住，保持指令并继续动作。',flush=True)
         if waited>self.ROUTE_GRIP_TIMEOUT_S and not done:
             stuck=[sd for sd in SIDES if not self.grippers.route_reached(sd)]
             self.route_abort(f'示教路径中止：{"、".join(stuck)}夹爪未能在{self.ROUTE_GRIP_TIMEOUT_S:.0f}秒内到位；双臂已原地保持，使能不变。',now)
             return None
         return waited>=.3 and done
 
+    def _sync_point(self,plan,p):
+        """Per-side (q, dq/dp) at shared progress p."""
+        out={}
+        for sd in SIDES:
+            S=plan['S'][sd];Q=plan['P'][sd];x=min(max(p,0.),1.)*S[-1]
+            k=int(np.clip(np.searchsorted(S,x,side='right')-1,0,len(S)-2))
+            seg=S[k+1]-S[k];u=0. if seg<=1e-12 else (x-S[k])/seg
+            out[sd]=(Q[k]+u*(Q[k+1]-Q[k]),(Q[k+1]-Q[k])/seg*S[-1] if seg>1e-12 else np.zeros(7))
+        return out
+
     def advance_sync_route(self,now):
-        run=self.route_run;R=self.route_active
-        if run['start'] is None:           # open the grippers first, arms stay put
-            ok=self._sync_grip_wait(run,{sd:'open' if R['grip'][sd][0] else 'closed' for sd in SIDES},now)
-            if ok is None:return
-            for sd,a in self.sim.arms.items():a['velocity'][:]=0.;a['command']=run['hold'][sd].copy()
-            if not ok:self.sim.mode='moving_route';return
-            run['start']=now
-        t=now-run['start']
-        if t>=run['T']+self.ROUTE_PAUSE_S:
-            for a in self.sim.arms.values():a['velocity'][:]=0.
-            self.route_run=None;self.sim.mode=R.get('end_mode','hold')
-            if self.grippers:self.grippers.capture()
-            self.last_action={'id':None,'action':'route','ok':True,'message':'示教路径执行完毕：已进入'+('重力补偿' if self.sim.mode=='gravity' else '位置保持')}
-            self.event('route_done',name=self.route['name'],duration_s=now-run['start'])
-            print(self.last_action['message'],flush=True)
-            return
-        sv,sd=self.route_progress(run,min(t,run['T']))
-        k=int(np.clip(np.searchsorted(R['s'],sv,side='right')-1,0,len(R['s'])-2))
-        seg=R['s'][k+1]-R['s'][k]; u=0. if seg<=1e-12 else (sv-R['s'][k])/seg
-        for side,a in self.sim.arms.items():
-            q=R['q'][side][k]+u*(R['q'][side][k+1]-R['q'][side][k])
-            tangent=(R['q'][side][k+1]-R['q'][side][k])/seg if seg>1e-12 else np.zeros(7)
-            if side in run['offset']:
-                q=q+run['offset'][side]*max(0.,1.-sv/.1)
-            a['command']=q;a['velocity']=tangent*sd
-            if self.grippers:
-                self.grippers.route_goal[side]='open' if R['grip'][side][k] else 'closed'
-        self.sim.mode='moving_route'
+        run=self.route_run;plan=run['plan'];bounds=run['bounds'];nseg=len(bounds)-1
+        def hold_here():
+            for sd,a in self.sim.arms.items():a['velocity'][:]=0.;a['command']=run['cur'][sd].copy()
+        for _ in range(4):
+            if run['stage']=='grip':
+                ok=self._sync_grip_wait(run,run['goal'],now)
+                if ok is None:return
+                hold_here();self.sim.mode='moving_route'
+                if not ok:return
+                L=plan['Smax']*(bounds[run['seg']+1]-bounds[run['seg']])
+                v=self.ROUTE_SPEED;a_=self.ROUTE_ACCEL
+                if L<v*v/a_:v=math.sqrt(max(L,1e-9)*a_)
+                ta=v/a_;da=v*v/(2*a_)
+                run['prof']={'s':[0.,L],'v':v,'ta':ta,'da':da,'T':2*ta+(L-2*da)/v if L>2*da else 2*ta}
+                run['stage']='move';run['stage_start']=now
+            if run['stage']=='move':
+                t=now-run['stage_start'];prof=run['prof']
+                if t>=prof['T']:
+                    run['cur']={sd:q for sd,(q,_) in self._sync_point(plan,bounds[run['seg']+1]).items()}
+                    run['stage']='settle';run['stage_start']=now
+                else:
+                    sv,sdot=self.route_progress(prof,t)
+                    pt=self._sync_point(plan,bounds[run['seg']]+sv/plan['Smax'])
+                    for sd,a in self.sim.arms.items():
+                        q,dq=pt[sd]
+                        if run['seg']==0:q=q+run['offset'][sd]*max(0.,1.-sv/.1)
+                        a['command']=q;a['velocity']=dq*sdot/plan['Smax'];run['cur'][sd]=q
+                    self.sim.mode='moving_route'
+                    return
+            if run['stage']=='settle':
+                hold_here()
+                if now-run['stage_start']<(self.ROUTE_PAUSE_S if run['seg']==nseg-1 else .3):return
+                if run['seg']==nseg-1:
+                    self.route_run=None;self.sim.mode=plan['end_mode']
+                    if self.grippers:self.grippers.capture()
+                    self.last_action={'id':None,'action':'route','ok':True,
+                                      'message':'示教路径执行完毕：已进入'+('重力补偿' if self.sim.mode=='gravity' else '位置保持')}
+                    self.event('route_done',name=self.route['name'],duration_s=now-run['start'])
+                    print(self.last_action['message'],flush=True)
+                    return
+                _,sd,goal=plan['stops'][run['seg']]
+                run['goal'][sd]=goal;run['seg']+=1
+                run['stage']='grip';run['stage_start']=now;run['grip_track']={};run['stall_logged']={}
 
     @staticmethod
     def _route_phase(side,q,grip):
@@ -352,12 +383,9 @@ class DualHardwareVR:
     def route_start_error(self,phases=None,back=False):
         """Per-side max joint error (rad) between the measured pose and the pose the
         route starts from."""
-        if self.route.get('sync') and phases is None:
-            out={}
-            for s in SIDES:
-                meas=np.array([self.frames[s][i]['q_rad'] for i in IDS])
-                out[s]=float(np.max(np.abs(meas-(self.route['back']['q'] if back else self.route['q'])[s][0])))
-            return out
+        if self.route.get('sync'):
+            plan=self.route['back' if back else 'fwd']
+            return {sd:float(np.max(np.abs(np.array([self.frames[sd][i]['q_rad'] for i in IDS])-plan['P'][sd][0]))) for sd in SIDES}
         out={}
         for ph in (phases or self.route['phases']):
             if ph['side'] in out:continue

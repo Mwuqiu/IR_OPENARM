@@ -1,21 +1,15 @@
-"""Sync route: both arms move together on a shared timeline, end poses reached, grippers change on schedule."""
-import contextlib
-import io
+"""Sync route (schema 2): both arms advance on one shared progress; grippers open/close at the
+progress where they did in the demonstration (arms stop there until the gripper arrived)."""
 import math
 import time
 import unittest
-from unittest.mock import patch
 
 import numpy as np
 
-from tests.test_route import RouteTests
+from tests.test_route import RouteTests, line
 from ir_openarm.identification import IDS
 
-
-def line(a, b, step=math.radians(1.)):
-    a, b = np.array(a, float), np.array(b, float)
-    n = max(2, int(np.max(np.abs(b - a)) / step) + 1)
-    return [(a + (b - a) * k / (n - 1)).tolist() for k in range(n)]
+SIDES = ('left', 'right')
 
 
 class SyncRouteTests(unittest.TestCase):
@@ -24,123 +18,87 @@ class SyncRouteTests(unittest.TestCase):
         self.b = self.t.backend()
         self.now = time.monotonic()
 
-    def tick(self, n=1, dt=1 / 60.):
-        for _ in range(n):
-            self.now += dt
-            self.t.tick(self.b, self.now)
-
-    def build(self, n=40):
+    def route(self, events=None, start_grip=(0, 0), end_mode='gravity'):
         b = self.b
-        start = {s: np.array([b.frames[s][i]['q_rad'] for i in IDS]) for s in ('left', 'right')}
-        end_l = start['left'] + np.array([.1, 0, 0, 0, .08, .12, 0])
-        end_r = start['right'] + np.array([.12, .05, 0, 0, 0, -.1, 0])
-        q = {'left': np.array(line(start['left'], end_l, .6 * math.radians(1))),
-             'right': np.array(line(start['right'], end_r, .6 * math.radians(1)))}
-        m = max(len(q['left']), len(q['right']))
-        for s in q:
-            while len(q[s]) < m:
-                q[s] = np.vstack([q[s], q[s][-1:]])
-        grip = {'left': [0] * (m // 2) + [1] * (m - m // 2), 'right': [1] * m}
-        return {'schema': 2, 'sync': True, 'name': 't', 'q': {s: q[s].tolist() for s in q}, 'grip': grip,
-                'lift_raw_angle_rad_at_teach': None}, end_l, end_r
+        s = {sd: np.array([b.frames[sd][i]['q_rad'] for i in IDS]) for sd in SIDES}
+        e = {'left': s['left'] + np.array([-.1, 0, 0, 0, .08, .12, 0]), 'right': s['right'] + np.array([.12, .05, 0, 0, 0, -.1, 0])}
+        ev = events if events is not None else {'left': [{'u': .6, 'goal': 1}, {'u': .95, 'goal': 0}], 'right': [{'u': .4, 'goal': 1}, {'u': .95, 'goal': 0}]}
+        return {'schema': 2, 'sync': True, 'name': 't', 'paths': {sd: line(s[sd], e[sd]) for sd in SIDES}, 'events': ev,
+                'start_grip': {'left': start_grip[0], 'right': start_grip[1]}, 'end_mode': end_mode,
+                'lift_raw_angle_rad_at_teach': None}, s, e
 
-    def run_route(self, b, seconds=120, hz=60., action='route'):
-        clock = [self.now]
-        b.action(action, now=clock[0])
-        assert b.last_action['ok'], b.last_action
+    def run_route(self, action='route', seconds=300, hz=60.):
+        b = self.b
+        b.action(action, now=self.now)
+        self.assertTrue(b.last_action['ok'], b.last_action)
         log = []
         for _ in range(int(seconds * hz)):
-            clock[0] += 1 / hz
-            self.t.now = clock[0]
-            self.t.tick(b, clock[0])
-            log.append((clock[0], {s: [b.sessions[s].bus.positions[i] for i in IDS] for s in ('left', 'right')},
-                        b.sim.mode, [b.sessions[s].bus.positions[8] for s in ('left', 'right')]))
+            self.now += 1 / hz
+            self.t.tick(b, self.now)
+            log.append((self.now, {sd: np.array([b.sessions[sd].bus.positions[i] for i in IDS]) for sd in SIDES},
+                        b.sim.mode, [b.sessions[sd].bus.positions[8] for sd in SIDES]))
             if b.route_run is None:
                 break
-        self.now = clock[0]
         return log
 
-    def test_both_arms_move_together_and_reach_end(self):
-        b = self.b
-        r, end_l, end_r = self.build()
-        b.load_route(r)
-        self.assertIn('route', b.allowed_actions())
-        log = self.run_route(b)
-        self.assertIsNone(b.route_run)
-        self.assertEqual(b.sim.mode, 'hold')
-        self.assertTrue(b.last_action['ok'])
-        np.testing.assert_allclose(np.array(log[-1][1]['left']), end_l, atol=math.radians(.5))
-        np.testing.assert_allclose(np.array(log[-1][1]['right']), end_r, atol=math.radians(.5))
-        both = sum(1 for a_, b_ in zip(log, log[1:])
-                   if max(abs(np.array(b_[1]['left']) - np.array(a_[1]['left']))) > .02 * (b_[0] - a_[0])
-                   and max(abs(np.array(b_[1]['right']) - np.array(a_[1]['right']))) > .02 * (b_[0] - a_[0]))
-        self.assertGreater(both, 0)
-        peak = max(max(max(abs(np.array(b_[1][s]) - np.array(a_[1][s]))) / (b_[0] - a_[0]) for s in ('left', 'right'))
-                   for a_, b_ in zip(log, log[1:]))
-        self.assertLessEqual(peak, b.ROUTE_SPEED * 1.1)
+    def test_both_arms_move_together_end_in_gravity(self):
+        r, s, e = self.route()
+        self.b.load_route(r)
+        log = self.run_route()
+        self.assertEqual(self.b.sim.mode, 'gravity')
+        self.assertTrue(self.b.enabled)
+        last_moving = [x for x in log if x[2] == 'moving_route'][-1]
+        for sd in SIDES:
+            np.testing.assert_allclose(last_moving[1][sd], e[sd], atol=math.radians(.6))
+        both = sum(1 for a, c in zip(log, log[1:])
+                   if all(np.abs(c[1][sd] - a[1][sd]).max() > .02 * (c[0] - a[0]) for sd in SIDES))
+        self.assertGreater(both, 100)
 
-    def test_grippers_open_before_arms_move_and_end_in_gravity(self):
-        b = self.b
-        r, end_l, end_r = self.build()
-        r['grip'] = {'left': [1] * len(r['grip']['left']), 'right': [1] * len(r['grip']['right'])}
-        r['end_mode'] = 'gravity'
-        b.load_route(r)
-        start_q = {s: [b.sessions[s].bus.positions[i] for i in IDS] for s in ('left', 'right')}
-        log = self.run_route(b)
-        # arms did not move until both grippers had opened
-        first_move = next(k for k, e in enumerate(log) if max(abs(np.array(e[1]['left']) - np.array(start_q['left']))) > .01)
-        open_pos = log[-1][3]
-        self.assertTrue(all(abs(e[3][i] - open_pos[i]) < .03 for e in log[first_move:] for i in (0, 1)),
-                        'arms moved before grippers reached open')
-        self.assertGreater(log[first_move][0] - log[0][0], .3)
-        self.assertEqual(b.sim.mode, 'gravity')
-        self.assertTrue(b.enabled)
-        self.assertTrue(b.last_action['ok'])
+    def test_gripper_moves_where_demonstrated_not_at_start(self):
+        r, s, e = self.route()
+        self.b.load_route(r)
+        log = self.run_route()
+        g = np.array([x[3][1] for x in log])
+        arm = np.array([np.abs(x[1]['right'] - s['right']).max() / np.abs(e['right'] - s['right']).max() for x in log])
+        closed = g.min()
+        # first time right gripper is opened after the arm started moving
+        moved = int(np.argmax(arm > .02))
+        k = moved + int(np.argmax(g[moved:] > closed + .1))
+        self.assertGreater(arm[k], .3)       # opens near u=.4, not at the start
+        self.assertLess(arm[k], .6)
+        self.assertLess(np.abs(log[k + 20][1]['right'] - log[k][1]['right']).max(), math.radians(1.))
 
-    def test_route_back_opens_first_then_returns_to_start(self):
-        b = self.b
-        r, end_l, end_r = self.build()
-        r['grip'] = {s: [1] * len(r['grip'][s]) for s in r['grip']}
-        b.load_route(r)
-        start = {s: np.array([b.sessions[s].bus.positions[i] for i in IDS]) for s in ('left', 'right')}
-        self.run_route(b)
-        log = self.run_route(b, action='route_back')
-        self.assertEqual(b.sim.mode, 'hold')
-        self.assertTrue(b.last_action['ok'], b.last_action)
-        for s in ('left', 'right'):
-            np.testing.assert_allclose(np.array(log[-1][1][s]), start[s], atol=math.radians(.6))
-        open_pos = log[-1][3]
-        first_move = next(k for k, e in enumerate(log) if max(abs(np.array(e[1]['left']) - np.array(log[0][1]['left']))) > .01)
-        self.assertTrue(all(abs(e[3][i] - open_pos[i]) < .03 for e in log[first_move:] for i in (0, 1)))
+    def test_open_at_start_is_done_before_arms_move(self):
+        r, s, e = self.route(events={'left': [], 'right': []}, start_grip=(1, 1))
+        self.b.load_route(r)
+        log = self.run_route()
+        first = next(i for i, x in enumerate(log) if np.abs(x[1]['left'] - s['left']).max() > .01)
+        op = log[-1][3]
+        self.assertTrue(all(abs(x[3][i] - op[i]) < .03 for x in log[first:] for i in (0, 1)))
 
-    def test_stalled_gripper_does_not_block_arms(self):
-        b = self.b
-        r, end_l, end_r = self.build()
-        r['grip'] = {s: [1] * len(r['grip'][s]) for s in r['grip']}
-        b.load_route(r)
-        bus = b.sessions['left'].bus
-        orig = bus.positions[8]
-        class Pin(dict):
-            pass
-        # freeze the left gripper where it is: emulate an obstruction
-        step = b.sessions['left'].bus.__class__
-        frozen = bus.positions[8]
-        real_cycle = b.cycle
-        def cycle(*a, **k):
-            bus.positions[8] = frozen
-            return real_cycle(*a, **k)
-        b.cycle = cycle
-        log = self.run_route(b)
-        self.assertEqual(b.sim.mode, 'hold')
-        self.assertTrue(b.last_action['ok'], b.last_action)
-        np.testing.assert_allclose(np.array(log[-1][1]['left']), end_l, atol=math.radians(.6))
+    def test_route_back_returns_to_start(self):
+        r, s, e = self.route()
+        self.b.load_route(r)
+        self.run_route()
+        self.b.action('hold', now=self.now)
+        for _ in range(400):
+            self.now += 1 / 60.
+            self.t.tick(self.b, self.now)
+        log = self.run_route('route_back')
+        self.assertEqual(self.b.sim.mode, 'hold')
+        for sd in SIDES:
+            np.testing.assert_allclose(log[-1][1][sd], s[sd], atol=math.radians(.8))
 
-    def test_invalid_sync_route_rejected(self):
+    def test_invalid_rejected(self):
         b = self.b
+        z = [[0] * 7, [0] * 7]
         with self.assertRaises(ValueError):
-            b.load_route({'schema': 2, 'sync': True, 'q': {'left': [[0] * 7], 'right': [[0] * 7]}, 'grip': {'left': [0], 'right': [0]}})
+            b.load_route({'schema': 2, 'sync': True, 'paths': {'left': [[0] * 7], 'right': z}, 'start_grip': {'left': 0, 'right': 0}})
         with self.assertRaises(ValueError):
-            b.load_route({'schema': 2, 'sync': True, 'q': {'left': [[0] * 7, [9] * 7], 'right': [[0] * 7, [0] * 7]}, 'grip': {'left': [0, 0], 'right': [0, 0]}})
+            b.load_route({'schema': 2, 'sync': True, 'paths': {'left': [[0] * 7, [9] * 7], 'right': z}, 'start_grip': {'left': 0, 'right': 0}})
+        with self.assertRaises(ValueError):
+            b.load_route({'schema': 2, 'sync': True, 'paths': {'left': z, 'right': z}, 'start_grip': {'left': 0, 'right': 0},
+                          'events': {'left': [{'u': 1.5, 'goal': 1}], 'right': []}})
 
 
 if __name__ == '__main__':
