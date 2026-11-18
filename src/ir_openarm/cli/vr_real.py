@@ -40,6 +40,7 @@ def main():
     p.add_argument('--grippers',type=Path,help='启用已分别示教的双夹爪，传入teach_vr_grippers.py生成的文件')
     p.add_argument('--no-pose-moves',action='store_true',help='禁用网页“准备姿态/回零”：起始姿态受物理约束（如双臂靠在底盘上）时使用')
     p.add_argument('--route',type=Path,help='示教路径文件（scripts/build_route.py 生成）；启用控制台「执行示教路径」')
+    p.add_argument('--route-ignore-lift',action='store_true',help='跳过示教路径的升降高度门槛（升降读数可能因多圈/手动调整偏移；操作者确认物理高度已对）')
     p.add_argument('--lift',type=Path,help='启用升降平台（DM4310 ID1，独立 USB-CAN），传入升降配置；见 config/vr_lift.example.json')
     p.add_argument('--cameras',type=Path,help='三个真实相机的显式采集配置；断流时VR保持')
     p.add_argument('--no-mirror',action='store_true',help='不打开真机反馈/已下发目标的只读仿真窗口')
@@ -106,7 +107,11 @@ def main():
                 type_overrides={1:'DM4310'}))
             backend.lift=VRLift(lift_bus,lift_config)
         backend.pose_moves=not args.no_pose_moves
-        if args.route:backend.load_route(json.loads(args.route.read_text()))
+        if args.route:
+            backend.load_route(json.loads(args.route.read_text()))
+            if args.route_ignore_lift and backend.route is not None:
+                backend.route['lift_tol']=float('inf')
+                print('已跳过示教路径升降高度门槛（--route-ignore-lift）')
         backend.gravity_fallback=True  # position-guard trips fall back to gravity drag, not disable
         backend.preflight()
         from ir_openarm.mirror_process import model_metadata
