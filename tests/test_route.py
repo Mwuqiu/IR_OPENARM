@@ -83,7 +83,7 @@ class RouteTests(unittest.TestCase):
         r, _, _ = self.route(b)
         b.load_route(r)
         for i in IDS:
-            b.sessions['left'].bus.positions[i] += .7        # ~40 deg, beyond the 35 deg approach limit
+            b.sessions['left'].bus.positions[i] += 2.5       # ~143 deg, beyond the 120 deg approach limit
         self.tick(b, time.monotonic())                   # the next control cycle reads the new pose
         b.action('route', now=time.monotonic())
         self.assertFalse(b.last_action['ok'])
