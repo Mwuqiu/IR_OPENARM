@@ -54,9 +54,9 @@ class RouteTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             b.cycle([], now)
 
-    def run_route(self, b, seconds=400, hz=60.):
+    def run_route(self, b, seconds=400, hz=60., action='route'):
         clock = time.monotonic()
-        b.action('route', now=clock)
+        b.action(action, now=clock)
         self.assertTrue(b.last_action['ok'], b.last_action)
         log = []
         for _ in range(int(seconds * hz)):
@@ -160,6 +160,27 @@ class RouteTests(unittest.TestCase):
             prev = (t, q)
         self.assertEqual(both, 0)
         self.assertLessEqual(peak, b.ROUTE_SPEED * 1.1)
+
+    def test_route_back_reverses_order_and_direction(self):
+        b = self.backend()
+        r, end_l, end_r = self.route(b)
+        b.load_route(r)
+        # forward route reaches the grasp pose
+        log = self.run_route(b)
+        self.assertEqual(b.sim.mode, 'hold')
+        np.testing.assert_allclose(np.array(log[-1][1]['left']), end_l, atol=math.radians(.5))
+        # now go back: back_phases must start from the grasp pose and end at the start pose
+        self.assertEqual(len(b.route['back_phases']), len(b.route['phases']))
+        self.assertEqual(b.route['back_phases'][0]['side'], b.route['phases'][-1]['side'])
+        log2 = self.run_route(b, action='route_back')
+        self.assertEqual(b.sim.mode, 'hold')
+        # ends back at the original start pose (bus positions at route start)
+        start_l = np.array([b.frames['left'][i]['q_rad'] for i in range(1, 8)])
+        # the forward route ended at end_l/end_r; the back route should return near the
+        # pose the bus had at the very beginning of this test's forward run
+        first = log[0][1]
+        np.testing.assert_allclose(np.array(log2[-1][1]['left']), np.array(first['left']), atol=math.radians(1.5))
+        np.testing.assert_allclose(np.array(log2[-1][1]['right']), np.array(first['right']), atol=math.radians(1.5))
 
     def test_gripper_must_reach_goal_before_arm_moves_and_timeout_holds_without_disable(self):
         b = self.backend()

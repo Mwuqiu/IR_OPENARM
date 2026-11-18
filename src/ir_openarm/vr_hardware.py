@@ -242,7 +242,11 @@ class DualHardwareVR:
             grip=ph.get('grip',{'left':0,'right':0})
             phases.append(self._route_phase(ph['side'],q,grip))
         lift=route.get('lift_raw_angle_rad_at_teach')
-        self.route={'name':route.get('name','route'),'phases':phases,'lift_raw':None if lift is None else float(lift),
+        back=[]
+        for ph in reversed(phases):
+            back.append(self._route_phase(ph['side'],ph['q'][::-1].copy(),ph['grip']))
+        self.route={'name':route.get('name','route'),'phases':phases,'back_phases':back,
+                    'lift_raw':None if lift is None else float(lift),
                     'lift_tol':float(route.get('lift_tolerance_rad',.5))}
 
     @staticmethod
@@ -250,20 +254,21 @@ class DualHardwareVR:
         ds=np.abs(np.diff(q,axis=0)).max(axis=1)
         return {'side':side,'q':q,'s':np.concatenate([[0.],np.cumsum(ds)]),'grip':{sd:int(grip[sd]) for sd in SIDES}}
 
-    def route_start_error(self):
+    def route_start_error(self,phases=None):
         """Per-side max joint error (rad) between the measured pose and the pose the
         first phase of that side starts from."""
         out={}
-        for ph in self.route['phases']:
+        for ph in (phases or self.route['phases']):
             if ph['side'] in out:continue
             meas=np.array([self.frames[ph['side']][i]['q_rad'] for i in IDS])
             out[ph['side']]=float(np.max(np.abs(meas-ph['q'][0])))
         return out
 
-    def start_route(self,now):
+    def start_route(self,now,phases=None):
+        phases=list(phases or self.route['phases'])
         approach=[]
         first={}
-        for ph in self.route['phases']:first.setdefault(ph['side'],ph)
+        for ph in phases:first.setdefault(ph['side'],ph)
         for side,ph in first.items():
             meas=np.array([self.frames[side][i]['q_rad'] for i in IDS])
             gap=float(np.max(np.abs(meas-ph['q'][0])))
@@ -271,7 +276,7 @@ class DualHardwareVR:
                 n=max(2,int(gap/math.radians(1.))+2)
                 q=np.stack([meas+(ph['q'][0]-meas)*k/(n-1) for k in range(n)])
                 approach.append(self._route_phase(side,q,ph['grip']))
-        run={'phases':approach+list(self.route['phases']),'index':0,'phase_start':now,'start':now,'range':{},'hold':{},'offset':{},
+        run={'phases':approach+phases,'index':0,'phase_start':now,'start':now,'range':{},'hold':{},'offset':{},
              'approach':len(approach)}
         for side,a in self.sim.arms.items():
             run['hold'][side]=a['command'].copy()
@@ -526,7 +531,7 @@ class DualHardwareVR:
         out=['status','disable','hold','stop']
         if self.transition is None and self.route_run is None:
             out+=['gravity','vr']+(['ready','zero'] if self.pose_moves else [])
-            if self.route is not None and self.sim.mode=='hold':out+=['route']
+            if self.route is not None and self.sim.mode=='hold':out+=['route','route_back']
             if self.sim.mode in ('hold','gravity'):out+=['strong']
         return out
 
@@ -560,7 +565,7 @@ class DualHardwareVR:
                 self.sim.mode='strong'
                 if was_gravity:self.position_ramp=now   # stiffness comes back over ramp_s, no jump
                 self.start_strong(now)
-            elif action=='route':
+            elif action in ('route','route_back'):
                 if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
                     raise ValueError('请等待力矩/位置刚度渐入完成')
                 if any(abs(r['dq_rad_s'])>.15 for f in self.frames.values() for r in f.values()):
@@ -570,15 +575,17 @@ class DualHardwareVR:
                     d=abs(wrap_delta_rad(self.lift.row['angle_rad']-self.route['lift_raw']))
                     if d>self.route['lift_tol']:
                         raise ValueError(f'升降高度与示教时不一致（电机角差 {d:.2f} rad，允许 {self.route["lift_tol"]:.2f}）：请先把升降调回示教高度')
-                err=self.route_start_error()
+                phases=self.route['back_phases'] if action=='route_back' else self.route['phases']
+                err=self.route_start_error(phases)
                 worst=max(err.values())
                 if worst>self.ROUTE_APPROACH_MAX:
                     side=max(err,key=err.get)
                     raise ValueError(f'{side} 臂离示教起点太远（最大偏差 {math.degrees(worst):.1f}°，自动并入上限 {math.degrees(self.ROUTE_APPROACH_MAX):.0f}°）：请先手动回到初始姿态附近')
                 self.reset_targets()
-                self.start_route(now)
+                self.start_route(now,phases)
                 self.sim.mode='moving_route'
-                self.event('route_start',name=self.route['name'],start_error_deg={k:math.degrees(v) for k,v in err.items()})
+                self.event('route_start',name=self.route['name'],direction='back' if action=='route_back' else 'forward',
+                           start_error_deg={k:math.degrees(v) for k,v in err.items()})
             elif action in ('ready','zero'):
                 if now-self.enable_time<self.config['ramp_s']:raise ValueError('请等待使能力矩渐入完成')
                 self.legal_pose(margin=False)

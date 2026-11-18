@@ -176,7 +176,7 @@ class BrowserBridge:
         if urlsplit(connection.request.path).path == '/console':
             # Authenticated mode buttons are independent of the single pose
             # owner. This socket never accepts controllers or emits input loss.
-            hardware_actions={'status','hold','stop','vr','ready','zero','gravity','enable','disable','start_input','route','strong'}
+            hardware_actions={'status','hold','stop','vr','ready','zero','gravity','enable','disable','start_input','route','route_back','strong'}
             simulation_actions={'status','hold','vr','ready','stop','disable','reset_task','recalibrate','calibrate_start','calibrate_finish'}
             try:
                 async for message in connection:
