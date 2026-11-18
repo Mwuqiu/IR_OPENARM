@@ -38,42 +38,56 @@ def pressed_stop():
     return hit
 
 
+async def monitor(a, ws, state):
+    """Read the log at most a few times a second; never let a read error stop the run."""
+    lim = {1: a.j1, 4: a.j4, 6: a.j6}
+    while state['run']:
+        try:
+            r = last()
+            if r:
+                over = [(s, j, r['arms'][s][str(j)]['torque_feedback_nm']) for s in ('left', 'right') for j in lim
+                        if abs(r['arms'][s][str(j)]['torque_feedback_nm']) > lim[j]]
+                if over:
+                    state['run'] = False; state['reason'] = f"手臂力矩超限 {over[0][0]}J{over[0][1]}={over[0][2]:.1f}Nm"; break
+                l = r['lift']
+                tq = {s: [round(r['arms'][s][str(j)]['torque_feedback_nm'], 1) for j in (1, 4, 6)] for s in ('left', 'right')}
+                g = {s: round(math.degrees(r['arms'][s]['8']['angle_rad']), 1) for s in ('left', 'right')}
+                sys.stdout.write(f"\rpos {l['position_rad']:7.2f} {l['state']:6s} vel {l['velocity_rad_s']:5.2f} liftTq {l['torque_feedback_nm']:+.2f} | 臂J1/J4/J6 左{tq['left']} 右{tq['right']} 夹爪{g}   ")
+                sys.stdout.flush()
+        except Exception as exc:
+            sys.stderr.write(f"\n[monitor 读日志出错，已忽略: {exc}]\n")
+        await asyncio.sleep(.3)
+
+
 async def main(a):
     btn = BTN[a.direction]
-    lim = {1: a.j1, 4: a.j4, 6: a.j6}
     ctx = ssl._create_unverified_context()
     old = termios.tcgetattr(0); tty.setcbreak(0)
-    stop_reason = None
+    state = {'run': True, 'reason': None}
     try:
         async with connect('wss://127.0.0.1:8451/ws', ssl=ctx, origin='https://127.0.0.1:8451', proxy=None) as ws:
             p0 = (last() or {}).get('lift', {}).get('position_rad')
-            t0 = time.time(); lp = 0
             print(f"连续{a.direction}（面键 {btn}）运行中；空格/q 停。起始 pos={p0}", flush=True)
-            while True:
-                if pressed_stop():
-                    stop_reason = '操作者停止'; break
-                r = last()
-                send = True
-                if r:
-                    over = [(s, j, r['arms'][s][str(j)]['torque_feedback_nm']) for s in ('left', 'right') for j in lim
-                            if abs(r['arms'][s][str(j)]['torque_feedback_nm']) > lim[j]]
-                    if over:
-                        stop_reason = f"手臂力矩超限 {over[0][0]}J{over[0][1]}={over[0][2]:.1f}Nm"; break
-                    if time.time() - lp > .4:
-                        lp = time.time(); l = r['lift']
-                        tq = {s: [round(r['arms'][s][str(j)]['torque_feedback_nm'], 1) for j in (1, 4, 6)] for s in ('left', 'right')}
-                        g = {s: round(math.degrees(r['arms'][s]['8']['angle_rad']), 1) for s in ('left', 'right')}
-                        sys.stdout.write(f"\rpos {l['position_rad']:7.2f} {l['state']:6s} vel {l['velocity_rad_s']:5.2f} liftTq {l['torque_feedback_nm']:+.2f} | 臂J1/J4/J6 左{tq['left']} 右{tq['right']} 夹爪{g}   ")
-                        sys.stdout.flush()
-                # send the hold-button pose packet continuously
-                await ws.send(json.dumps({'session': SID, 'controllers': {'left': {'face_buttons': {btn: True}}, 'right': {'face_buttons': {}}},
-                                         'head': {'valid': False}, 'hands': {'left': False, 'right': False}}))
+            mon = asyncio.create_task(monitor(a, ws, state))
+            # The send loop never touches the disk: it just streams the hold-button
+            # pose packet at a steady 0.08 s so vr_real's 0.3 s input timeout never trips.
+            while state['run']:
+                try:
+                    if pressed_stop():
+                        state['run'] = False; state['reason'] = '操作者停止'; break
+                    await ws.send(json.dumps({'session': SID, 'controllers': {'left': {'face_buttons': {btn: True}}, 'right': {'face_buttons': {}}},
+                                             'head': {'valid': False}, 'hands': {'left': False, 'right': False}}))
+                except Exception as exc:
+                    state['run'] = False; state['reason'] = f'发送出错 {exc}'; break
                 await asyncio.sleep(.08)
-            # release: send one neutral packet so the lift stops promptly
-            await ws.send(json.dumps({'session': SID, 'controllers': {'left': {'face_buttons': {}}, 'right': {'face_buttons': {}}},
-                                     'head': {'valid': False}, 'hands': {'left': False, 'right': False}}))
+            mon.cancel()
+            try:
+                await ws.send(json.dumps({'session': SID, 'controllers': {'left': {'face_buttons': {}}, 'right': {'face_buttons': {}}},
+                                         'head': {'valid': False}, 'hands': {'left': False, 'right': False}}))
+            except Exception:
+                pass
             p1 = (last() or {}).get('lift', {}).get('position_rad')
-            print(f"\n已停：{stop_reason}。pos {p0} -> {p1}", flush=True)
+            print(f"\n已停：{state['reason']}。pos {p0} -> {p1}", flush=True)
     finally:
         termios.tcsetattr(0, termios.TCSADRAIN, old)
 
