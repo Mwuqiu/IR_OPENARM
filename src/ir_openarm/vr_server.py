@@ -176,13 +176,13 @@ class BrowserBridge:
         if urlsplit(connection.request.path).path == '/console':
             # Authenticated mode buttons are independent of the single pose
             # owner. This socket never accepts controllers or emits input loss.
-            hardware_actions={'status','hold','stop','vr','ready','zero','gravity','enable','disable','start_input','route','route_back','strong'}
+            hardware_actions={'status','hold','stop','vr','ready','zero','gravity','enable','disable','start_input','route','route_back','strong','jog'}
             simulation_actions={'status','hold','vr','ready','stop','disable','reset_task','recalibrate','calibrate_start','calibrate_finish'}
             try:
                 async for message in connection:
                     packet = json.loads(message)
                     if (not isinstance(packet, dict)
-                            or set(packet) - {'session', 'action', 'request_id'}
+                            or set(packet) - {'session', 'action', 'request_id', 'jog'}
                             or not isinstance(packet.get('session'), str)
                             or packet.get('action') not in (hardware_actions if self.hardware else simulation_actions)):
                         await connection.close(1008, 'Actions only; controller input belongs to Quest')

@@ -300,6 +300,35 @@ class DualHardwareVR:
                     'lift_raw':None if lift is None else float(lift),
                     'lift_tol':float(route.get('lift_tolerance_rad',.5))}
 
+    def start_jog(self,now,deltas):
+        """Bounded relative move: smooth both-arm jog of the given joints by the
+        given degrees (joint frame), using the sync-route executor (same speed /
+        torque caps). Ends in hold; the caller may switch back to gravity."""
+        before={sd:np.array([self.frames[sd][i]['q_rad'] for i in IDS]) for sd in SIDES}
+        after={sd:before[sd].copy() for sd in SIDES}
+        for j,deg in deltas.items():
+            for sd in SIDES:after[sd][j-1]+=math.radians(deg)
+        for sd,s in self.sessions.items():
+            for i in IDS:
+                if i in self.passive_joints:continue
+                s.model[i].check(after[sd][i-1],0.)   # teach-authoritative range, no margin
+        # resample a straight line per side at <=1 deg for the executor
+        P={}
+        for sd in SIDES:
+            steps=int(math.degrees(max(abs(after[sd]-before[sd]).max(),math.radians(1.))))+1
+            P[sd]=np.linspace(before[sd],after[sd],max(steps,2))
+        route={'schema':2,'sync':True,'name':'jog','direction':'jog',
+               'paths':{sd:P[sd].tolist() for sd in SIDES},'events':{sd:[] for sd in SIDES},
+               'start_grip':{sd:(1 if (self.grippers and self.grippers.route_goal.get(sd)=='open') else 0) for sd in SIDES},
+               'end_mode':'hold','strong_pd':False,'lift_raw':None,'lift_tol':float('inf')}
+        self.route=route
+        self._load_sync_route(route)
+        self.reset_targets()
+        self.start_sync_route(now,back=False)
+        self.sim.mode='moving_route'
+        self.event('jog_start',deltas_deg=deltas,start_deg={sd:{str(i):math.degrees(before[sd][i-1]) for i in IDS} for sd in SIDES})
+        print(f"jog：{'、'.join(f'J{j} {v:+.0f}°' for j,v in sorted(deltas.items()))}，开始平滑移动。",flush=True)
+
     def start_sync_route(self,now,back=False):
         plan=self.route['back' if back else 'fwd']
         bounds=[0.]+[st[0] for st in plan['stops']]+[1.]
@@ -694,10 +723,10 @@ class DualHardwareVR:
         if self.transition is None and self.route_run is None:
             out+=['gravity','vr']+(['ready','zero'] if self.pose_moves else [])
             if self.route is not None and self.sim.mode=='hold':out+=['route','route_back']
-            if self.sim.mode in ('hold','gravity'):out+=['strong']
+            if self.sim.mode in ('hold','gravity'):out+=['strong','jog']
         return out
 
-    def action(self,action,request_id=None,now=None):
+    def action(self,action,request_id=None,now=None,jog=None):
         if action=='status':return
         if request_id is not None:
             if not isinstance(request_id,str) or len(request_id)>128:raise ValueError('invalid request id')
@@ -727,6 +756,26 @@ class DualHardwareVR:
                 self.sim.mode='strong'
                 if was_gravity:self.position_ramp=now   # stiffness comes back over ramp_s, no jump
                 self.start_strong(now)
+            elif action=='jog':
+                if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
+                    raise ValueError('请等待力矩/位置刚度渐入完成')
+                if any(abs(r['dq_rad_s'])>.15 for side,f in self.frames.items()
+                           for i,r in f.items() if i not in self.passive_joints):
+                    raise ValueError('请先保持，待双臂停稳后再微调')
+                deltas=jog
+                if not isinstance(deltas,dict) or not deltas:
+                    raise ValueError('jog 需要非空参数，例如 {"j1": 15}')
+                active=np.zeros(7,bool);amount=[]
+                for k,v in deltas.items():
+                    if not (isinstance(k,str) and k.lower() in ('j1','j2','j3','j4','j5','j6','j7') and isinstance(v,(int,float)) and math.isfinite(v)):
+                        raise ValueError(f'jog 参数无效：{k!r}')
+                    j=int(k.lower()[1])
+                    if j in self.passive_joints:
+                        raise ValueError(f'J{j} 为被动关节（机械限位承力），不能驱动')
+                    active[j-1]=True;amount.append(abs(float(v)))
+                if math.radians(max(amount))>self.ROUTE_APPROACH_MAX:
+                    raise ValueError(f'单次 jog 上限 {math.degrees(self.ROUTE_APPROACH_MAX):.0f}°，当前 {max(amount):.0f}°')
+                self.start_jog(now,{int(k.lower()[1]):float(v) for k,v in deltas.items()})
             elif action in ('route','route_back'):
                 if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
                     raise ValueError('请等待力矩/位置刚度渐入完成')
@@ -1020,7 +1069,7 @@ class DualHardwareVR:
                 if 'action' not in p:self.last_packet=now
                 if 'action' in p:
                     was_enabled=self.enabled
-                    self.action(p['action'],p.get('request_id'),now)
+                    self.action(p['action'],p.get('request_id'),now,jog=p.get('jog'))
                     if self.enabled and not was_enabled:
                         # Enable performs serial enable/readback transactions,
                         # outside the streaming control deadline. Start the first
