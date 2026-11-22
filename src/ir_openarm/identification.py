@@ -32,6 +32,10 @@ def settings(path=None):
     c = json.loads(Path(path or (config_dir() / 'identification.json')).read_text())
     if c['side'] not in ('left', 'right'):
         raise ValueError('side must be left/right')
+    passive = c.get('passive_joints', [])
+    if (not isinstance(passive, list) or any(type(i) is not int or i not in IDS for i in passive)
+            or len(set(passive)) != len(passive)):
+        raise ValueError('passive_joints must contain distinct joint ids 1..7')
     for name, upper in (('kp', 150), ('kd', 10), ('torque_limit_nm', 40)):
         values = np.asarray(c[name], dtype=float)
         allow_zero = name == 'kp' and c.get('control_mode') == 'gravity_drag'
@@ -105,6 +109,15 @@ class IdentificationSession(Controller):
         self.confirm = confirm or _default_confirm
         self.log = log or _default_log
         super().__init__(bus, kp=dict(zip(IDS, config['kp'])), kd=dict(zip(IDS, config['kd'])))
+        passive = config.get('passive_joints', [])
+        if (not isinstance(passive, (list, tuple, set))
+                or any(type(i) is not int or i not in IDS for i in passive)
+                or len(set(passive)) != len(passive)):
+            raise ValueError('passive_joints must contain joint ids 1..7')
+        self.passive_joints = frozenset(passive)
+        self.passive_event = None
+        self._passive_events = set()
+        self._passive_cache = {}
         dual_xml = (sim_dir() or config_dir()) / 'openarm_v2_dual.xml' if (sim_dir() or config_dir()) else None
         self.gravity = GravityModel(model_path=dual_xml, scale=1.,
                                     side=config['side'], joint_prefix=f'openarm_{config["side"]}_')
@@ -148,6 +161,16 @@ class IdentificationSession(Controller):
             if config['torque_limit_nm'][i-1] > effort:
                 raise ValueError(f'J{i}: acquisition torque limit exceeds model effort')
 
+    def _passive_notice(self, kind, i, **extra):
+        key = (kind, i, extra.get('state_code') if kind == 'passive_joint_state' else None)
+        if key in self._passive_events:
+            return
+        self._passive_events.add(key)
+        if self.passive_event is not None:
+            self.passive_event(kind, side=self.config['side'], joint=i, **extra)
+        else:
+            self.log(f'{self.config["side"]} J{i} passive {kind}: {extra}')
+
     def preflight(self, enforce_pose=True):
         for i in IDS:
             found = self.bus.inspect(i)
@@ -164,6 +187,8 @@ class IdentificationSession(Controller):
 
     def check_pose(self, state):
         for i, row in state.items():
+            if i in self.passive_joints:
+                continue
             try:
                 self.model[i].check(row['q_rad'], self.safety.limit_margin_rad)
             except ValueError as exc:
@@ -173,6 +198,13 @@ class IdentificationSession(Controller):
         result = {}
         for i, row in state.items():
             spec = self.model[i]
+            if i in self.passive_joints:
+                result[str(i)] = {'status':'passive', 'motor_deg':math.degrees(row['angle_rad']),
+                                  'joint_deg':math.degrees(row['q_rad']),
+                                  'limits_deg':[math.degrees(spec.lower_rad),math.degrees(spec.upper_rad)],
+                                  'motion_allowed_deg':[math.degrees(spec.lower_rad+self.safety.limit_margin_rad),
+                                                        math.degrees(spec.upper_rad-self.safety.limit_margin_rad)]}
+                continue
             status = ('outside_limits' if not spec.within_limits(row['q_rad']) else
                       'inside_margin' if not spec.within_limits(row['q_rad'], self.safety.limit_margin_rad) else 'ok')
             result[str(i)] = {'status':status, 'motor_deg':math.degrees(row['angle_rad']),
@@ -189,9 +221,16 @@ class IdentificationSession(Controller):
             st = self.bus.status(i, timeout=.025)
             end = time.monotonic()
             if st is None:
+                if i in self.passive_joints and expected_state == 1 and i in self._passive_cache:
+                    row = dict(self._passive_cache[i], carried=True, passive_feedback_stale=True)
+                    result[i] = row
+                    self._passive_notice('passive_feedback_stale', i)
+                    continue
                 raise RuntimeError(f'J{i}: no fresh feedback; refusing further commands')
-            if st['state_code'] != expected_state:
+            if i not in self.passive_joints and st['state_code'] != expected_state:
                 raise RuntimeError(f'J{i}: state={st["state_code"]}, expected={expected_state}')
+            if i in self.passive_joints and st['state_code'] != 0:
+                self._passive_notice('passive_joint_state', i, state_code=st['state_code'])
             values = [st['angle_rad'], st.get('velocity_rad_s'), st.get('torque_feedback_nm'), st.get('feedback_monotonic_s')]
             if any(v is None or not math.isfinite(v) for v in values):
                 raise RuntimeError(f'J{i}: invalid feedback')
@@ -205,10 +244,20 @@ class IdentificationSession(Controller):
         now = time.monotonic()
         for i, row in result.items():
             row['feedback_age_s'] = now - row['feedback_monotonic_s']
+            if row.get('passive_feedback_stale'):
+                continue
             if row['feedback_age_s'] > self.config['max_feedback_age_s']:
+                if i in self.passive_joints and expected_state == 1 and i in self._passive_cache:
+                    row['passive_feedback_stale'] = True
+                    self._passive_notice('passive_feedback_stale', i, age_s=row['feedback_age_s'])
+                    continue
                 raise RuntimeError(f'J{i}: feedback age exceeded')
             if check_velocity and abs(row['dq_rad_s']) > self.config['velocity_limit_rad_s']:
+                if i in self.passive_joints:
+                    continue
                 raise PosePreparationError(f'J{i}: actual velocity exceeded ({row["dq_rad_s"]:+.3f} rad/s; limit {self.config["velocity_limit_rad_s"]:.3f})', frame=result)
+            if i in self.passive_joints:
+                self._passive_cache[i] = dict(row)
         return result
 
     def command_frame(self, frame, targets, velocities, scale):
@@ -220,6 +269,16 @@ class IdentificationSession(Controller):
         # Validate every joint before sending any command in this frame.
         for i in IDS:
             row, spec = frame[i], self.model[i]
+            if i in self.passive_joints:
+                values = [row.get('q_rad'), row.get('angle_rad'), row.get('dq_rad_s'), row.get('torque_feedback_nm'), row.get('feedback_monotonic_s')]
+                if any(v is None or not math.isfinite(v) for v in values):
+                    raise RuntimeError(f'J{i}: invalid passive feedback')
+                pending.append((i, 0., 0., float(row['angle_rad']), 0., 0.))
+                rows[str(i)] = {**row, 'target_rad':row['q_rad'], 'target_velocity_rad_s':0.,
+                                'kp':0., 'kd':0., 'gravity_model_nm':g[i], 'pd_nm':0.,
+                                'feedforward_nm':0., 'command_estimate_nm':0., 'passive':True,
+                                'motor_position_field_rad':row['angle_rad']}
+                continue
             if now-row['feedback_monotonic_s'] > self.config['max_feedback_age_s']:
                 raise RuntimeError(f'J{i}: feedback became stale before command')
             spec.check(row['q_rad'], self.safety.limit_margin_rad)

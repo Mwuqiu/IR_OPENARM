@@ -130,7 +130,8 @@ function renderStatus(){
  $('#connection').textContent=isFresh?'● 已连接':connected?'反馈超时':'未连接';$('#connection').classList.toggle('online',isFresh);
  $('#scene-label').textContent=hardware()?'双臂真机 / 实测关节反馈':telemetry.scene==='pick-place'?'任务二 / 桌面取放':'任务一 / 双臂遥操作 · 空场景';
  $('#backend-label').textContent=isFresh?(hardware()?'真机已连接 · J1–J7':'仅仿真 · 真机未接入'):'等待后端确认';
- $('#backend-note').textContent=hardware()?('控制本后端连接的双臂真机；'+(telemetry.lift?.configured?'升降：按住任一手柄 B/Y 上升、A/X 下降，松开即停并保持；':'')+(c.gripper_enabled?'双夹爪已使能：扣哪侧扳机，哪侧打开；松开闭合，无需按住握把键。':'夹爪保持失能。')+'重力拖动限位只警告；VR/姿态运动检查范围。网页失能会停止两侧电机输出，手臂会失去支撑。回零不会重设编码器。'):'重力补偿保留阻尼、不锁位置。失能移除仿真主动支撑。回零不会重设编码器。';
+ const passiveNote=hardware()&&(c.passive_joints||[]).length?'J6 不使能：靠机械限位承力。 ':'';
+ $('#backend-note').textContent=hardware()?(passiveNote+'控制本后端连接的双臂真机；'+(telemetry.lift?.configured?'升降：按住任一手柄 B/Y 上升、A/X 下降，松开即停并保持；':'')+(c.gripper_enabled?'双夹爪已使能：扣哪侧扳机，哪侧打开；松开闭合，无需按住握把键。':'夹爪保持失能。')+'重力拖动限位只警告；VR/姿态运动检查范围。网页失能会停止两侧电机输出，手臂会失去支撑。回零不会重设编码器。'):'重力补偿保留阻尼、不锁位置。失能移除仿真主动支撑。回零不会重设编码器。';
  const realVideo=hardware()&&telemetry.cameras?.backend==='real'&&telemetry.cameras?.configured;
  const option=viewMode.querySelector('option[value="simulation"]'),blocked=hardware()&&!realVideo;
  const label=realVideo?'真实三相机 · 沉浸 VR':'仿真三屏 · 沉浸 VR';
@@ -245,6 +246,7 @@ function draw(view){
 function drawPanel(){
  const canvas=panel.image,ctx=canvas.getContext('2d'),c=telemetry.control||{};
  ctx.fillStyle='#101925';ctx.fillRect(0,0,1600,620);ctx.fillStyle='#8ce5c3';ctx.font='500 27px system-ui';ctx.fillText('OPENARM / 双臂控制台 · '+(hardware()?'双臂真机':'仅仿真'),30,50,920);
+ const passiveNote=hardware()&&(c.passive_joints||[]).length?'J6 不使能：靠机械限位承力。 ':'';
  const calibrationActive=hardware()&&c.mode==='vr'&&['waiting','sampling','ready'].includes(hardwareCalibration.stage);
  ctx.fillStyle='#eef5f8';ctx.font='500 34px system-ui';ctx.fillText(`${fresh()?(calibrationActive?(hardwareCalibration.stage==='ready'?'校准成功 · 握把接管':'位置校准中'):(P.modes[c.mode]||'等待反馈')):'连接中断'}  |  ${fresh()?(c.enabled?'已使能':'已失能'):'无实时状态'}`,30,104);
  for(const a of P.localActions){ctx.fillStyle='#294858';ctx.fillRect(a.x,a.y,a.w,a.h);ctx.fillStyle='#ffffff';ctx.font='27px system-ui';ctx.fillText(a.title,a.x+20,a.y+43);}
@@ -258,8 +260,8 @@ function drawPanel(){
   ctx.fillStyle='#b4c3d1';ctx.font='21px system-ui';const hint=a.id==='zero'&&telemetry.task?'桌面任务中不可用':a.hint;ctx.fillText(hint,r.x+22,r.y+108);ctx.globalAlpha=1;
  }
  ctx.fillStyle='#b4c3d1';ctx.font='23px system-ui';
- const note=!fresh()?(connectionIssue||'连接中断，可选择重新连接或退出沉浸式'):c.fault?'故障已锁定，请承托并检查本地终端':c.motion_inhibit?(c.enabled?(c.mode==='gravity'?'姿态未到位，运动锁定；当前重力拖动，请承托并检查。':c.motion_inhibit.message):'姿态未到位，运动锁定；当前已失能，没有主动支撑。'):pending?'等待服务端确认…':telemetry.startup?.active?`平滑运动中 · 剩余约 ${telemetry.startup.remaining_s} 秒`:c.last_action?.ok===false?c.last_action.message:'失能会失去支撑。松开握把、离开面板，再接管遥操作。';
- ctx.fillText(hardware()&&fresh()&&!c.fault&&!c.motion_inhibit&&!pending&&!telemetry.startup?.active&&c.last_action?.ok!==false?hardwareCalibration.message:note,30,567,1520);
+ const note=!fresh()?(connectionIssue||'连接中断，可选择重新连接或退出沉浸式'):c.fault?'故障已锁定，请承托并检查本地终端':c.motion_inhibit?(c.enabled?(c.mode==='gravity'?'姿态未到位，运动锁定；当前重力拖动，请承托并检查。':c.motion_inhibit.message):'姿态未到位，运动锁定；当前已失能，没有主动支撑。'):pending?'等待服务端确认…':telemetry.startup?.active?`平滑运动中 · 剩余约 ${telemetry.startup.remaining_s} 秒`:c.last_action?.ok===false?c.last_action.message:passiveNote+'失能会失去支撑。松开握把、离开面板，再接管遥操作。';
+ ctx.fillText(hardware()&&fresh()&&!c.fault&&!c.motion_inhibit&&!pending&&!telemetry.startup?.active&&c.last_action?.ok!==false?passiveNote+hardwareCalibration.message:note,30,567,1520);
  if(calibrationActive&&hardwareCalibration.stage==='sampling'){ctx.fillStyle='#8ce5c3';ctx.fillRect(30,590,1520*hardwareCalibration.progress,8);}
  for(const cursor of cursors){ctx.beginPath();ctx.arc(cursor.u*1600,cursor.v*620,10,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle='#76e8c0';ctx.lineWidth=4;ctx.stroke();}
  if(gl&&panel.texture){gl.bindTexture(gl.TEXTURE_2D,panel.texture);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);}

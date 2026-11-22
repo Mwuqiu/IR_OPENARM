@@ -26,7 +26,9 @@ def main():
     mapping=resolve_dual_ports(json.loads((config_dir()/'dual_arm_ports.json').read_text()),list(list_ports.comports()))
     side=c['side']
     print(f'{side} {mapping[side]["device"]}: DRAG / Kp=0 / scale={c["gravity_scale"]} / speed=observe / limits={c.get("limit_policy", "stop")}',flush=True)
-    print('速度仅记录，不因超速退出；'+('软件限位仅警告，继续补偿。' if c.get('limit_policy') == 'warn' else '软件限位越界会停止。')+'仅使能J1–J7，夹爪ID8保持失能。',flush=True)
+    passive=sorted(c.get('passive_joints', []))
+    passive_text='；'+', '.join(f'J{i}' for i in passive)+' 不使能：靠机械限位承力' if passive else ''
+    print('速度仅记录，不因超速退出；'+('软件限位仅警告，继续补偿。' if c.get('limit_policy') == 'warn' else '软件限位越界会停止。')+passive_text+'；夹爪ID8保持失能。',flush=True)
     with OpenArmBus(mapping[side]['device'],timeout=.08,retries=2) as bus:
         session=GravityDragSession(bus,c)
         if args.inspect:

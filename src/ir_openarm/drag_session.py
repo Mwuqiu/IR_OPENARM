@@ -28,6 +28,8 @@ class GravityDragSession(IdentificationSession):
     def limit_warnings(self, frame):
         warnings = {}
         for i, row in frame.items():
+            if i in self.passive_joints:
+                continue
             spec = self.model[i]
             if not spec.within_limits(row['q_rad'], self.safety.limit_margin_rad):
                 warnings[str(i)] = {'angle_deg':math.degrees(row['q_rad']),
@@ -77,6 +79,17 @@ class GravityDragSession(IdentificationSession):
         # MIT position field must not reintroduce position-servo limit/jump trips.
         for i in IDS:
             row, spec = frame[i], self.model[i]
+            if i in self.passive_joints:
+                values=[row.get('q_rad'),row.get('angle_rad'),row.get('dq_rad_s'),row.get('torque_feedback_nm')]
+                if any(v is None or not math.isfinite(v) for v in values):
+                    raise RuntimeError(f'J{i}: invalid passive feedback')
+                pending.append((i,0.,0.,float(row['angle_rad']),0.))
+                rows[str(i)]={**row,'target_rad':row['q_rad'],'target_velocity_rad_s':0.,
+                             'kp':0.,'kd':0.,'gravity_model_nm':g[i],
+                             'pd_nm':0.,'feedforward_nm':0.,'command_estimate_nm':0.,
+                             'limit_warning':None,'velocity_policy':'observe','passive':True,
+                             'motor_position_field_rad':row['angle_rad']}
+                continue
             if row['state_code'] != 1:
                 raise RuntimeError(f'J{i}: unexpected motor state')
             if not row.get('carried') and now-row['feedback_monotonic_s'] > self.config['max_feedback_age_s']:

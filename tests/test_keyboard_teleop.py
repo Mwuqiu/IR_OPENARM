@@ -299,9 +299,13 @@ class HardwareTests(unittest.TestCase):
             bus.positions[2] = -.5 if side == 'left' else .5; bus.positions[7] = .09
             if side == 'left' and left_j4 is not None:
                 bus.positions[4] = left_j4
-            sessions[side] = GravityDragSession(bus, settings(ROOT / f'config/gravity_drag_{side}.json'))
+            config = settings(ROOT / f'config/gravity_drag_{side}.json')
+            config.pop('passive_joints',None)
+            sessions[side] = GravityDragSession(bus, config)
+        hardware_config = json.loads((ROOT / 'config/vr_hardware.json').read_text())
+        hardware_config.pop('passive_joints',None)
         b = DualHardwareVR(sessions, make_keyboard_sim(start_at_zero=False),
-                           json.loads((ROOT / 'config/vr_hardware.json').read_text()), lambda row: None)
+                           hardware_config, lambda row: None)
         return b, sessions
 
     def test_zero_key_recovers_out_of_range_joint_then_goes_ready_then_follows(self):

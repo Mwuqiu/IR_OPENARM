@@ -31,12 +31,18 @@ class CompensatedHardwareVR(DualHardwareVR):
             raise ValueError('invalid parking support scale')
         pending,rows=super().position_frame(side,now,dt)
         strength=self.compensation_strength*self.ramp(now,self.enable_time)*self.ramp(now,self.position_ramp)
-        error=np.array([rows[str(i)]['target_rad']-rows[str(i)]['q_rad'] for i in range(1,8)])
-        velocity=np.array([rows[str(i)]['target_velocity_rad_s'] for i in range(1,8)])
+        error=np.array([rows[str(i)]['target_rad']-rows[str(i)]['q_rad'] if i not in self.passive_joints else 0. for i in range(1,8)])
+        velocity=np.array([rows[str(i)]['target_velocity_rad_s'] if i not in self.passive_joints else 0. for i in range(1,8)])
         extra=self.compensators[side].step(error,velocity,dt,strength)
         result=[]
         for command in pending:
             i,kp,kd,q,v,ff_motor=command;row=rows[str(i)];direction=self.sessions[side].model[i].direction
+            if i in self.passive_joints:
+                row.update(base_feedforward_nm=0.,compensation_nm=0.,support_scale=1.,kp=0.,kd=0.,pd_nm=0.,
+                           feedforward_nm=0.,command_estimate_nm=0.,velocity_transfer_nm=0.,wire_target_velocity_motor_rad_s=0.,
+                           passive=True)
+                result.append((i,0.,0.,q,0.,0.))
+                continue
             damping_scale=float(self.parking_damping_scale[i-1])
             if not math.isfinite(damping_scale) or not 0<damping_scale<=1:
                 raise ValueError('invalid parking damping scale')

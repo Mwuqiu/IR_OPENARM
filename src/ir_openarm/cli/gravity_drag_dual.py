@@ -52,7 +52,9 @@ def collect_dual(sessions, path, ports=None, stop=None, confirm=input,
             for side in SIDES:
                 frames[side] = sessions[side].preflight()
             write({'kind':'preflight','frames':frames})
-            print('双臂Kp=0，仅重力+阻尼；速度只记录、软件限位只警告；两侧夹爪ID8均不使能。',flush=True)
+            passive=sorted(set().union(*(s.passive_joints for s in sessions.values())))
+            passive_text='；'+', '.join(f'J{i}' for i in passive)+' 不使能：靠机械限位承力' if passive else ''
+            print('双臂Kp=0，仅重力+阻尼'+passive_text+'；速度只记录、软件限位只警告；两侧夹爪ID8均不使能。',flush=True)
             for side,s in sessions.items():
                 print(f'{side} J1–J7重力比例：{s.config.get("gravity_scales",[s.config["gravity_scale"]]*7)}',flush=True)
             print('请同时可靠承托双臂，持续至record；补偿未标定，不保证松手悬停。',flush=True)

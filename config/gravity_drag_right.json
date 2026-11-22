@@ -1,5 +1,6 @@
 {
   "side": "right",
+  "passive_joints": [6],
   "gravity_scale": 0.8,
   "kp": [
     0,

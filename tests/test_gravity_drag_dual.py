@@ -13,7 +13,12 @@ ROOT=Path(__file__).resolve().parents[1]
 
 class DualDragTests(unittest.TestCase):
     def sessions(self):
-        return {side:GravityDragSession(SyntheticBus(),settings(ROOT/f'config/gravity_drag_{side}.json')) for side in SIDES}
+        result={}
+        for side in SIDES:
+            config=settings(ROOT/f'config/gravity_drag_{side}.json')
+            config.pop('passive_joints',None)
+            result[side]=GravityDragSession(SyntheticBus(),config)
+        return result
 
     def run_case(self,sessions,**kw):
         with tempfile.TemporaryDirectory() as tmp:

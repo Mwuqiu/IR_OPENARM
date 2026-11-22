@@ -20,13 +20,17 @@ from tests.test_vr_sim import packet
 
 
 class HardwareTests(unittest.TestCase):
-    def create(self):
+    def create(self, passive=False):
         sessions={}
         for side in ('left','right'):
             bus=SyntheticBus();bus.positions[2]=-.5 if side=='left' else .5;bus.positions[7]=.09
-            sessions[side]=GravityDragSession(bus,settings(ROOT/f'config/gravity_drag_{side}.json'))
+            config=settings(ROOT/f'config/gravity_drag_{side}.json')
+            if not passive:config.pop('passive_joints',None)
+            sessions[side]=GravityDragSession(bus,config)
         events=[]
-        b=DualHardwareVR(sessions,DualArmVR(task='teleop'),json.loads((ROOT/'config/vr_hardware.json').read_text()),events.append)
+        config=json.loads((ROOT/'config/vr_hardware.json').read_text())
+        if not passive:config.pop('passive_joints',None)
+        b=DualHardwareVR(sessions,DualArmVR(task='teleop'),config,events.append)
         b.preflight();b.events=events
         return b
 

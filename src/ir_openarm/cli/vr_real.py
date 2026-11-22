@@ -169,7 +169,10 @@ def main():
         if tracking:
             label='快速响应候选档（仅仿真验证）' if args.responsive_tracking else '空载顺滑跟踪档'
             print(f'控制参数：{label}，{c["requested_hz"]:g}Hz，高阻尼＋平滑力矩补偿；关节目标速度上限约{math.degrees(c["target_speed_rad_s"]):.1f}°/秒。',flush=True)
-        print('J1–J7双臂真机；'+('包含双夹爪ID8。' if args.grippers else '夹爪ID8不使能。')+('已配置真实三相机，断流触发VR保持。' if cameras else '透视操作；未配置机器人相机。'),flush=True)
+        passive=', '.join(f'J{i}' for i in c.get('passive_joints',[]))
+        print('J1–J7双臂真机；'+(f'{passive} 不使能：靠机械限位承力；' if passive else '')+
+              ('包含双夹爪ID8。' if args.grippers else '夹爪ID8不使能。')+
+              ('已配置真实三相机，断流触发VR保持。' if cameras else '透视操作；未配置机器人相机。'),flush=True)
         if args.lift:
             print(f'升降平台：{lift_port["device"]}。按住任一手柄 B/Y 上升、A/X 下降，松开即停并保持高度；'
                   '姿态过渡/重力拖动/断流时不动。无行程限位，请目视；失能或故障时升降会缓慢下滑。',flush=True)

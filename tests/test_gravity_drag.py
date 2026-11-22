@@ -8,6 +8,7 @@ from tests.test_identification import SyntheticBus
 class DragTests(unittest.TestCase):
     def create(self):
         c=settings(Path(__file__).resolve().parents[1]/'config/gravity_drag_right.json')
+        c.pop('passive_joints',None)
         bus=SyntheticBus();bus.positions[2]=.3
         s=GravityDragSession(bus,c);s.preflight();s.enable()
         return bus,s
@@ -60,13 +61,14 @@ class DragTests(unittest.TestCase):
 
     def test_warning_policy_can_start_in_margin_without_position_servo_seed(self):
         c=settings(Path(__file__).resolve().parents[1]/'config/gravity_drag_right.json')
+        c.pop('passive_joints',None)
         bus=SyntheticBus();bus.positions[2]=math.radians(-30)   # below the re-taught J2 lower stop
         s=GravityDragSession(bus,c);s.preflight();s.enable()
         self.assertEqual(len(bus.enabled),7)
         self.assertFalse(bus.commands)
 
     def test_stop_policy_still_rejects_pose_outside_margin(self):
-        c=settings(Path(__file__).resolve().parents[1]/'config/gravity_drag_right.json');c['limit_policy']='stop'
+        c=settings(Path(__file__).resolve().parents[1]/'config/gravity_drag_right.json');c.pop('passive_joints',None);c['limit_policy']='stop'
         bus=SyntheticBus();bus.positions[2]=math.radians(-30)   # below the re-taught J2 lower stop
         s=GravityDragSession(bus,c)
         with self.assertRaises(PosePreparationError):s.preflight()

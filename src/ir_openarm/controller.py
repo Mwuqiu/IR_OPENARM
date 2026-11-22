@@ -31,7 +31,12 @@ class Controller:
         # 每轴 MIT 增益；默认保守，真机按单轴整定结果覆盖
         self.kp = kp or {i: 8.0 for i in self.arm_ids}
         self.kd = kd or {i: 0.5 for i in self.arm_ids}
+        self.passive_joints = frozenset()
         self.state = ArmState.DISCONNECTED
+
+    @property
+    def active_ids(self):
+        return tuple(i for i in self.arm_ids if i not in self.passive_joints)
 
     # --- 状态读取 ---
     def read_state(self, ids=None):
@@ -53,7 +58,8 @@ class Controller:
     # --- 使能/失能（带回读确认）---
     def enable(self, ids=None):
         """使能前确认在线且失能；逐台使能并回读确认 state_code==1。"""
-        ids = ids or self.arm_ids
+        ids = tuple(i for i in (self.active_ids if ids is None else ids)
+                    if i not in self.passive_joints)
         pre = self.read_state(ids)
         bad = [i for i in ids if not pre[i]['online'] or pre[i]['state_code'] != 0]
         if bad:
@@ -93,7 +99,7 @@ class Controller:
             self.safety.validate_command(i, row['joint_rad'], seed=True)
 
     def disable(self, ids=None):
-        ids = ids or self.arm_ids
+        ids = tuple(self.arm_ids if ids is None else ids)
         errors = []
         for i in ids:
             try:
@@ -126,11 +132,14 @@ class Controller:
         # 先整帧校验，再统一下发：任一轴被拒绝时不得有部分轴收到新目标（L3）
         prepared = []
         for i, q_joint in targets_rad.items():
+            if i in self.passive_joints:
+                prepared.append((i, 0., 0., now[i]['motor_rad']))
+                continue
             q_motor = self.safety.validate_command(i, q_joint)   # 限位+跳变
-            prepared.append((i, q_motor))
+            prepared.append((i, self.kp[i], self.kd[i], q_motor))
         sent = {}
-        for i, q_motor in prepared:
-            self.bus.control_mit(i, self.kp[i], self.kd[i], q_motor, tau=tau.get(i, 0.0))
+        for i, kp, kd, q_motor in prepared:
+            self.bus.control_mit(i, kp, kd, q_motor, dq=0., tau=0. if i in self.passive_joints else tau.get(i, 0.0))
             sent[i] = q_motor
         return sent
 

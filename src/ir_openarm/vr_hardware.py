@@ -41,6 +41,10 @@ class PositionFault(RuntimeError):
 
 
 def validate_config(c):
+    passive = c.get('passive_joints', [])
+    if (not isinstance(passive, list) or any(type(i) is not int or i not in IDS for i in passive)
+            or len(set(passive)) != len(passive)):
+        raise ValueError('passive_joints must contain distinct joint ids 1..7')
     for key in ('pause_outside_workspace',):
         if key in c and type(c[key]) is not bool:raise ValueError(f'invalid {key}')
     for key,lo,hi in (('max_ik_position_error_m',.002,.02),('max_ik_rotation_error_rad',.03,.3),
@@ -96,6 +100,11 @@ class DualHardwareVR:
         if set(sessions)!=set(SIDES):raise ValueError('requires two arm sessions')
         self.sessions,self.sim,self.config=sessions,kinematics,config
         self.log=log or (lambda row:None)
+        self.passive_joints=frozenset(config.get('passive_joints', []))
+        self.passive_feedback_stale={}
+        for s in sessions.values():
+            s.passive_joints=self.passive_joints
+            s.passive_event=self.event
         self.grippers=VRGrippers(sessions,config['grippers']) if config.get('grippers') else None
         # Optional VRLift on its own bus; attach before preflight (see vr_lift.py).
         self.lift=None
@@ -161,6 +170,8 @@ class DualHardwareVR:
 
     def synchronize(self,frames):
         self.frames=frames
+        self.passive_feedback_stale={side:sorted(i for i in self.passive_joints
+            if frames.get(side, {}).get(i, {}).get('passive_feedback_stale')) for side in SIDES}
         for side,a in self.sim.arms.items():
             self.sim.data.qpos[a['q']]=[frames[side][i]['q_rad'] for i in IDS]
             self.sim.data.qvel[a['dof']]=[frames[side][i]['dq_rad_s'] for i in IDS]
@@ -240,7 +251,8 @@ class DualHardwareVR:
             q=np.array(ph['q_rad'],dtype=float)
             if ph['side'] not in SIDES or q.ndim!=2 or q.shape[1]!=7 or len(q)<2 or not np.isfinite(q).all():
                 raise ValueError('invalid route phase')
-            ds=np.abs(np.diff(q,axis=0)).max(axis=1)
+            active=np.array([i not in self.passive_joints for i in IDS])
+            ds=np.abs(np.diff(q[:,active],axis=0)).max(axis=1)
             if ds.max()>math.radians(3.):raise ValueError('route has a gap larger than 3 degrees')
             grip=ph.get('grip',{'left':0,'right':0})
             phases.append(self._route_phase(ph['side'],q,grip))
@@ -254,7 +266,8 @@ class DualHardwareVR:
                     'lift_tol':float(route.get('lift_tolerance_rad',.5))}
 
     def _sync_plan(self,P,events,start_grip,end_mode):
-        S={sd:np.concatenate([[0.],np.cumsum(np.abs(np.diff(P[sd],axis=0)).max(axis=1))]) for sd in SIDES}
+        active=np.array([i not in self.passive_joints for i in IDS])
+        S={sd:np.concatenate([[0.],np.cumsum(np.abs(np.diff(P[sd][:,active],axis=0)).max(axis=1))]) for sd in SIDES}
         stops=sorted(((float(e['u']),sd,int(e['goal'])) for sd in SIDES for e in events[sd]))
         return {'P':P,'S':S,'Smax':max(float(S[sd][-1]) for sd in SIDES),'stops':stops,
                 'start_grip':dict(start_grip),'end_mode':end_mode}
@@ -266,7 +279,8 @@ class DualHardwareVR:
         P={sd:np.array(route['paths'][sd],dtype=float) for sd in SIDES}
         if any(P[sd].ndim!=2 or P[sd].shape[1]!=7 or len(P[sd])<2 or not np.isfinite(P[sd]).all() for sd in SIDES):
             raise ValueError('invalid sync route')
-        if max(np.abs(np.diff(P[sd],axis=0)).max() for sd in SIDES)>math.radians(3.):
+        active=np.array([i not in self.passive_joints for i in IDS])
+        if max(np.abs(np.diff(P[sd][:,active],axis=0)).max() for sd in SIDES)>math.radians(3.):
             raise ValueError('sync route has a gap larger than 3 degrees')
         ev={sd:[{'u':float(e['u']),'goal':int(e['goal'])} for e in route.get('events',{}).get(sd,[])] for sd in SIDES}
         if any(not 0.<e['u']<1. or e['goal'] not in (0,1) for sd in SIDES for e in ev[sd]):
@@ -293,8 +307,14 @@ class DualHardwareVR:
              'goal':dict(plan['start_grip']),'grip_track':{},'stall_logged':{},
              'cur':{sd:a['command'].copy() for sd,a in self.sim.arms.items()},
              'offset':{sd:np.array([self.frames[sd][i]['q_rad'] for i in IDS])-plan['P'][sd][0] for sd in SIDES},
-             'range':{sd:(np.minimum(np.array([self.sessions[sd].model[i].lower_rad for i in IDS]),plan['P'][sd].min(axis=0)),
-                          np.maximum(np.array([self.sessions[sd].model[i].upper_rad for i in IDS]),plan['P'][sd].max(axis=0))) for sd in SIDES}}
+             'range':{sd:(np.minimum(np.array([self.sessions[sd].model[i].lower_rad for i in IDS]),
+                                      np.where(np.array([i in self.passive_joints for i in IDS]),
+                                               np.array([self.sessions[sd].model[i].lower_rad for i in IDS]),
+                                               plan['P'][sd].min(axis=0))),
+                          np.maximum(np.array([self.sessions[sd].model[i].upper_rad for i in IDS]),
+                                     np.where(np.array([i in self.passive_joints for i in IDS]),
+                                              np.array([self.sessions[sd].model[i].upper_rad for i in IDS]),
+                                              plan['P'][sd].max(axis=0)))) for sd in SIDES}}
         if self.route.get('strong_pd') and self.grippers:
             self.grippers.strong={'kp':self.STRONG_GRIP['kp'],'kd':self.STRONG_GRIP['kd'],'budget':self.STRONG_GRIP['budget']}
         self.route_run=run
@@ -380,32 +400,34 @@ class DualHardwareVR:
                 run['goal'][sd]=goal;run['seg']+=1
                 run['stage']='grip';run['stage_start']=now;run['grip_track']={};run['stall_logged']={}
 
-    @staticmethod
-    def _route_phase(side,q,grip):
-        ds=np.abs(np.diff(q,axis=0)).max(axis=1)
+    def _route_phase(self,side,q,grip):
+        active=np.array([i not in self.passive_joints for i in IDS])
+        ds=np.abs(np.diff(q[:,active],axis=0)).max(axis=1)
         return {'side':side,'q':q,'s':np.concatenate([[0.],np.cumsum(ds)]),'grip':{sd:int(grip[sd]) for sd in SIDES}}
 
     def route_start_error(self,phases=None,back=False):
         """Per-side max joint error (rad) between the measured pose and the pose the
         route starts from."""
+        active=np.array([i not in self.passive_joints for i in IDS])
         if self.route.get('sync'):
             plan=self.route['back' if back else 'fwd']
-            return {sd:float(np.max(np.abs(np.array([self.frames[sd][i]['q_rad'] for i in IDS])-plan['P'][sd][0]))) for sd in SIDES}
+            return {sd:float(np.max(np.abs((np.array([self.frames[sd][i]['q_rad'] for i in IDS])-plan['P'][sd][0])[active]))) for sd in SIDES}
         out={}
         for ph in (phases or self.route['phases']):
             if ph['side'] in out:continue
             meas=np.array([self.frames[ph['side']][i]['q_rad'] for i in IDS])
-            out[ph['side']]=float(np.max(np.abs(meas-ph['q'][0])))
+            out[ph['side']]=float(np.max(np.abs((meas-ph['q'][0])[active])))
         return out
 
     def start_route(self,now,phases=None):
+        active=np.array([i not in self.passive_joints for i in IDS])
         phases=list(phases or self.route['phases'])
         approach=[]
         first={}
         for ph in phases:first.setdefault(ph['side'],ph)
         for side,ph in first.items():
             meas=np.array([self.frames[side][i]['q_rad'] for i in IDS])
-            gap=float(np.max(np.abs(meas-ph['q'][0])))
+            gap=float(np.max(np.abs((meas-ph['q'][0])[active])))
             if gap>math.radians(.5):
                 n=max(2,int(gap/math.radians(1.))+2)
                 q=np.stack([meas+(ph['q'][0]-meas)*k/(n-1) for k in range(n)])
@@ -417,7 +439,9 @@ class DualHardwareVR:
             spec=self.sessions[side].model
             lo=np.array([spec[i].lower_rad for i in IDS]);hi=np.array([spec[i].upper_rad for i in IDS])
             for ph in run['phases']:
-                if ph['side']==side:lo=np.minimum(lo,ph['q'].min(axis=0));hi=np.maximum(hi,ph['q'].max(axis=0))
+                if ph['side']==side:
+                    lo=np.where(active,np.minimum(lo,ph['q'].min(axis=0)),lo)
+                    hi=np.where(active,np.maximum(hi,ph['q'].max(axis=0)),hi)
             run['range'][side]=(lo,hi)
         for ph in run['phases']:
             S=float(ph['s'][-1]);v=self.ROUTE_SPEED;a_=self.ROUTE_ACCEL
@@ -518,6 +542,8 @@ class DualHardwareVR:
         bad=None
         for side in SIDES:
             for i in IDS:
+                if i in self.passive_joints:
+                    continue
                 dq=self.frames[side][i]['dq_rad_s']
                 h=st['dq_hist'].setdefault((side,i),[])
                 h.append((now,dq));
@@ -653,6 +679,8 @@ class DualHardwareVR:
     def legal_pose(self,margin=True):
         for side,s in self.sessions.items():
             for i in IDS:
+                if i in self.passive_joints:
+                    continue
                 s.model[i].check(self.frames[side][i]['q_rad'],s.safety.limit_margin_rad if margin
                                  else -self.config.get('initial_recovery_margin_rad',.005))
 
@@ -702,7 +730,8 @@ class DualHardwareVR:
             elif action in ('route','route_back'):
                 if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
                     raise ValueError('请等待力矩/位置刚度渐入完成')
-                if any(abs(r['dq_rad_s'])>.15 for f in self.frames.values() for r in f.values()):
+                if any(abs(r['dq_rad_s'])>.15 for side,f in self.frames.items()
+                           for i,r in f.items() if i not in self.passive_joints):
                     raise ValueError('请先保持，待双臂停稳后再执行示教路径')
                 if self.route.get('lift_raw') is not None:
                     if not self.lift or self.lift.row is None:raise ValueError('示教路径要求升降在线（它是在固定升降高度下示教的）')
@@ -724,15 +753,19 @@ class DualHardwareVR:
             elif action in ('ready','zero'):
                 if now-self.enable_time<self.config['ramp_s']:raise ValueError('请等待使能力矩渐入完成')
                 self.legal_pose(margin=False)
-                if any(abs(r['dq_rad_s'])>.15 for f in self.frames.values() for r in f.values()):
+                if any(abs(r['dq_rad_s'])>.15 for side,f in self.frames.items()
+                           for i,r in f.items() if i not in self.passive_joints):
                     raise ValueError('请先保持，待双臂停稳后切换姿态')
                 targets={side:(np.zeros(7) if action=='zero' else a['home'].copy()) for side,a in self.sim.arms.items()}
                 for side,s in self.sessions.items():
                     for i in IDS:
+                        if i in self.passive_joints:
+                            continue
                         # Model zero may be on an actual soft limit, never beyond it.
                         s.model[i].check(targets[side][i-1],0. if action=='zero' else s.safety.limit_margin_rad)
                 before={side:np.array([self.frames[side][i]['q_rad'] for i in IDS]) for side in SIDES}
-                delta=max(float(np.max(np.abs(targets[s]-before[s]))) for s in SIDES)
+                active=np.array([i not in self.passive_joints for i in IDS])
+                delta=max(float(np.max(np.abs((targets[s]-before[s])[active]))) for s in SIDES)
                 duration=max(self.config['transition_min_s'],1.875*delta/self.config['target_speed_rad_s'],
                              math.sqrt((10/math.sqrt(3))*delta/self.config['target_accel_rad_s2']))
                 self.reset_targets()
@@ -820,6 +853,15 @@ class DualHardwareVR:
             q=float(a['command'][i-1]);v=float(a['velocity'][i-1])
             values=[q,v,g[i],row['q_rad'],row['dq_rad_s'],row['torque_feedback_nm'],row['feedback_monotonic_s']]
             if not all(math.isfinite(x) for x in values):raise RuntimeError(f'{side} J{i}: invalid frame')
+            if i in self.passive_joints:
+                motor_q=float(row.get('angle_rad',spec.joint_to_motor(row['q_rad'])))
+                pending.append((i,0.,0.,motor_q,0.,0.))
+                rows[str(i)]={**row,'target_rad':row['q_rad'],'target_velocity_rad_s':0.,
+                              'leash_clamped':False,'actual_overspeed':False,'kp':0.,'kd':0.,
+                              'gravity_model_nm':g[i],'feedforward_nm':0.,'feedforward_scale':0.,
+                              'pd_nm':0.,'command_estimate_nm':0.,'passive':True,
+                              'motor_position_field_rad':motor_q}
+                continue
             fresh=row.get('carried') or time.monotonic()-row['feedback_monotonic_s']<=s.config['max_feedback_age_s']
             if row['state_code']!=1 or not fresh:
                 raise RuntimeError(f'{side} J{i}: invalid/stale motor state')
@@ -885,7 +927,8 @@ class DualHardwareVR:
         if 'hard_actual_speed_limit_rad_s' not in self.config or self.sim.mode not in ('vr','hold'):return
         soft=self.config['actual_speed_limit_rad_s'];hard=self.config['hard_actual_speed_limit_rad_s']
         for side,a in self.sim.arms.items():
-            speed=max(abs(r['dq_rad_s']) for r in self.frames[side].values())
+            speed=max(abs(r['dq_rad_s']) for i,r in self.frames[side].items()
+                      if i not in self.passive_joints)
             if speed>hard and now-self._overspeed_last.get((side,'hard'),-9)>1:
                 self._overspeed_last[(side,'hard')]=now
                 self.event('actual_overspeed',side=side,actual_speed_rad_s=speed)
@@ -919,6 +962,8 @@ class DualHardwareVR:
                 self.event('nonfinite_command_replaced',side=side,joints=[int(i)+1 for i in np.flatnonzero(bad)])
             s=self.sessions[side]
             for i in IDS:
+                if i in self.passive_joints:
+                    continue
                 lo=min(s.model[i].lower_rad+s.safety.limit_margin_rad,self.previous[side][i-1])
                 hi=max(s.model[i].upper_rad-s.safety.limit_margin_rad,self.previous[side][i-1])
                 a['command'][i-1]=float(np.clip(a['command'][i-1],lo,hi))
@@ -1032,7 +1077,8 @@ class DualHardwareVR:
                     a['command']=tr['before'][side]+h*delta;a['velocity']=dh*delta
                 if u>=1:
                     settled=all(abs(tr['after'][side][i-1]-self.frames[side][i]['q_rad'])<math.radians(1)
-                                and abs(self.frames[side][i]['dq_rad_s'])<.03 for side in SIDES for i in IDS)
+                                and abs(self.frames[side][i]['dq_rad_s'])<.03
+                                for side in SIDES for i in IDS if i not in self.passive_joints)
                     if settled:self.sim.mode='hold';self.transition=None
                     elif now-tr['start']>tr['duration']+self.config['settle_timeout_s']:
                         # An unmet accuracy criterion is not loss of the torque
@@ -1044,7 +1090,7 @@ class DualHardwareVR:
                             'reason':'transition_not_settled','action':tr['name'],
                             'message':'姿态未到位：继续保持原目标与重力补偿，运动已锁定；请承托并检查。',
                             'joint_error_rad':{side:[float(tr['after'][side][i-1]-self.frames[side][i]['q_rad'])
-                                                      for i in IDS] for side in SIDES}}
+                                                      for i in IDS if i not in self.passive_joints] for side in SIDES}}
                         for a in self.sim.arms.values():a['velocity'][:]=0.
                         self.transition=None
                         self.sim.mode='hold'
@@ -1141,6 +1187,10 @@ class DualHardwareVR:
             'gravity_enabled':self.enabled,'allowed_actions':self.allowed_actions(),
             'last_action':self.last_action,'fault':self.fault,'soft_fault':self.soft_fault,'local_authorized':self.authorized,
             'motion_inhibit':self.motion_inhibit,'route_available':self.route is not None,
+            'passive_joints':sorted(self.passive_joints),
+            'passive_joint_label':('、'.join(f'J{i}' for i in sorted(self.passive_joints))+
+                                   ' 不使能：靠机械限位承力') if self.passive_joints else None,
+            'passive_feedback_stale':{side:list(joints) for side,joints in self.passive_feedback_stale.items() if joints},
             'strong':None if not self.strong else {'stage':self.strong['stage'],'stages':len(self.STRONG_STAGES),'locked':self.strong['locked'],'note':self.strong['note'],
                 'remaining_s':None if self.strong['full_since'] is None else max(0.,self.STRONG_LIMIT_S-(time.monotonic()-self.strong['full_since']))},
             'disabled_confirmed':self.disable_confirmed,'gripper_enabled':bool(self.grippers) and self.enabled}
