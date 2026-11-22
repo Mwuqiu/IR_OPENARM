@@ -6,6 +6,7 @@
 - 测试：`.venv/bin/python -m unittest discover -s tests -t .`（-t . 必须）；443 tests；既有失败 test_readonly_observer_never_owns_or_controls_backend。
 - 本机代理变量损坏：pip/git 网络操作需 `env -u http_proxy -u https_proxy ...` 前缀或 curl --noproxy。
 - 实机确认偏好：一次回车；会话交互全部回调注入（confirm/log/stop_watcher）。
+- 被动关节由控制配置 `passive_joints` 声明；当前双臂 J6 不使能，输出惰性零力矩帧并跳过其状态/位置门槛。
 - 旧仓库 ~/Documents/IR_OpenArm 为只读参考（12GB 旧日志在其中）。
 
 ## VR 代码精简（2026-11-04）
@@ -36,3 +37,13 @@
 ## 示教路径的正确终态（用户 2026-11-18 确认）
 - 抓取后的正确状态是**重力补偿（gravity）且保持使能**，不是位置保持。下一次直接走到这里：`rack_side_sync_20261118.json`（schema 2 sync，`end_mode: gravity`）。
 - 出发前先张开夹爪并等到位，再动手臂；路径文件的夹爪序列在示教闭合点前一直为张开。
+
+## 2026-11-22 J6 机械限位改造（进行中）
+- 操作者已调整 J6 机械结构：J6 靠机械限位承力，电机不再驱动。要求所有控制程序不使能 J6（`passive_joints` 配置，子任务改造中）。
+- USB 位置再次变化（Hub 换口）：左臂 3-1.3.4、右臂 3-1.3.2、升降 3-1.3.3；`dual_arm_ports.json`/`vr_lift.json` 已按电机应答更新。
+- 升降方向修正：实测负电机速度=上升，`up_sign` 由 1 改为 -1（11-15 的 1 是错的，此前靠脚本交换面键掩盖）；`lift_run.py`/`lift_via_vr.py` 已取消交换。证据：logs/lift_keyboard/20261118_*.jsonl（down 请求带载慢速≈上升；up 请求≈570°/s 下降）。
+- 钉钉(DingTalk)独占监听 127.0.0.1:8451，本机连 vr_real 必须用 https://192.168.110.226:8451（LAN IP），否则 404——很可能是 11-18 lift_run.py 反复中断的原因。
+- 夹爪标定已重绑新 USB 位置：config/vr_grippers_20261122.json（2026-11-22）。
+- 2026-11-22 22:5x 重力拖动中记录的姿态（logs/identification/drag_dual_20261122_224234_730880.jsonl）：
+  left  J1 -28.9° J2 -14.5° J3 3.9° J4 78.4° J5 -15.0° J6 -18.4° J7 0.4°
+  right J1 28.4° J2 11.6° J3 -0.8° J4 70.9° J5 12.9° J6 19.8° J7 4.1°

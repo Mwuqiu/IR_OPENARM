@@ -61,9 +61,10 @@ async def main(a):
                     if over and direction == 'up':
                         direction = None; hold_until = 0; blocked = over[0]
                     btn = {}
-                    # this rig: the 'lower' face button (A/X) raises the platform (observed 2026-11-15, confirmed 2026-11-18)
-                    if direction == 'up': btn = {'lower': True}
-                    elif direction == 'down': btn = {'upper': True}
+                    # up_sign=-1 since 2026-11-22 (measured: negative motor velocity raises), so
+                    # 'upper' (B/Y) raises -- same as the on-screen banner.
+                    if direction == 'up': btn = {'upper': True}
+                    elif direction == 'down': btn = {'lower': True}
                     await ws.send(json.dumps({'session': SID, 'controllers': {'left': {'face_buttons': btn}, 'right': {'face_buttons': {}}},
                                               'head': {'valid': False}, 'hands': {'left': False, 'right': False}}))
                     if time.time() - last_print > .4:

@@ -2,8 +2,8 @@
 """升降连续运行：打开即持续走，直到按空格或 q 停。不靠按住，躲开终端按键重复空档。
 
 用法:
-  .venv/bin/python scripts/lift_run.py up      # 发 'lower' 面键（pos 减小）
-  .venv/bin/python scripts/lift_run.py down    # 发 'upper' 面键（pos 增大）
+  .venv/bin/python scripts/lift_run.py up      # 发 'upper' 面键（B/Y）；up_sign=-1，负电机速度=上升
+  .venv/bin/python scripts/lift_run.py down    # 发 'lower' 面键（A/X），电机正速度=下降
   .venv/bin/python scripts/lift_run.py upper   # 直接指定面键，排查方向用
   .venv/bin/python scripts/lift_run.py lower
 
@@ -17,7 +17,7 @@ from websockets.asyncio.client import connect
 
 LOG = sorted(glob.glob(os.path.join(os.path.dirname(__file__), '..', 'logs', 'vr_real', '*_dual_vr.jsonl')))[-1]
 SID = 'liftrun-' + uuid.uuid4().hex[:6]
-BTN = {'up': 'lower', 'down': 'upper', 'upper': 'upper', 'lower': 'lower'}
+BTN = {'up': 'upper', 'down': 'lower', 'upper': 'upper', 'lower': 'lower'}
 
 
 def last():
