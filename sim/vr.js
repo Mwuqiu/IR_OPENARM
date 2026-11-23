@@ -30,9 +30,9 @@ const fragment='precision mediump float;varying vec2 texUV;uniform sampler2D scr
 const activeModes={enable:'hold',gravity:'gravity',vr:'vr',hold:'hold',ready:'moving_ready',zero:'moving_zero',route:'moving_route',strong:'strong',disable:'disabled'};
 function hardware(){return telemetry.control?.backend==='hardware';}
 function fresh(){return connected&&receivedAt>0&&performance.now()-receivedAt<1800;}
-function can(action){return !observing&&(!desktopConsole||hardware()||['status','hold','vr','ready','stop','disable','reset_task','recalibrate','calibrate_start','calibrate_finish'].includes(action))&&fresh()&&(telemetry.control?.allowed_actions||[]).includes(action)&&(!pending||['hold','disable','input_pause'].includes(action));}
+function can(action){return !observing&&(!desktopConsole||hardware()||['status','hold','vr','ready','stop','disable','reset_task','recalibrate','calibrate_start','calibrate_finish','record','record_stop','replay','jog','goto','strong','gravity','route','route_back'].includes(action))&&fresh()&&(telemetry.control?.allowed_actions||[]).includes(action)&&(!pending||['hold','disable','input_pause'].includes(action));}
 function transmit(value){if(ws?.readyState===WebSocket.OPEN&&ws.bufferedAmount<16384){ws.send(JSON.stringify({session:sessionId,...value}));return true;}return false;}
-function sendAction(action,inputStarted=false){
+function sendAction(action,inputStarted=false,extra=null){
  if(action==='exit_xr'){holdIfEnabled();session?.end().catch(e=>{connectionIssue=e.message;renderStatus();});return;}
  if(action==='reconnect'){reconnect();return;}
  if(!can(action))return;
@@ -44,7 +44,9 @@ function sendAction(action,inputStarted=false){
   if(action==='vr'){hardwareCalibration.begin();calibrationRequest=id;sessionId=uuid();}
   else if(action!=='status'){hardwareCalibration.reset();calibrationRequest=null;}
  }
- transmit({action,request_id:id});renderStatus();
+ const pkt={action,request_id:id};
+ if(extra)Object.assign(pkt,extra);
+ transmit(pkt);renderStatus();
 }
 function startQuestInput(next=null){
  if(!desktopConsole||!hardware()||!fresh()||pending||!telemetry.webxr?.remote_start_supported)return;
@@ -94,7 +96,28 @@ function resetTask(){if(telemetry.task)sendAction('reset_task');}
 for(const a of P.actions){
  const button=document.createElement('button');button.className='control'+(a.id==='disable'?' danger':'');button.id='action-'+a.id;
  button.innerHTML=`<span class="icon">${a.icon}</span><strong>${a.title}</strong><small>${a.hint}</small>`;
- button.onclick=()=>sendAction(a.id);$('#controls').append(button);
+ button.onclick=()=>{
+  if(a.prompt){
+   if(a.id==='jog'){
+    const input=prompt('微调关节（格式：j1 15 或 j1 15 j4 -10）：');
+    if(!input)return;
+    const parts=input.trim().split(/\s+/);const jog={};
+    for(let i=0;i<parts.length-1;i+=2)jog[parts[i]]=parseFloat(parts[i+1]);
+    if(!Object.keys(jog).length)return;
+    sendAction('jog',false,{jog});
+   }else if(a.id==='goto'){
+    const input=prompt('目标姿态（格式：left j1 -24.8 j4 78 right j1 30.3 j4 71）：');
+    if(!input)return;
+    const parts=input.trim().split(/\s+/);const target={left:{},right:{}};
+    let side='left';
+    for(let i=0;i<parts.length;i++){
+     if(parts[i]==='left'||parts[i]==='right'){side=parts[i];continue;}
+     if(i+1<parts.length&&parts[i].match(/^j\d$/i)){target[side][parts[i]]=parseFloat(parts[i+1]);i++;}
+    }
+    sendAction('goto',false,{jog:target});
+   }
+  }else sendAction(a.id);
+ };$('#controls').append(button);
 }
 function renderStatus(){
  checkHardwareCalibration();
