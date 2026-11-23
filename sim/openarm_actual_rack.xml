@@ -167,6 +167,7 @@
     </body>
     <light name="top" pos="0 0 3" dir="0 0 -1" directional="true" diffuse="0.6 0.6 0.6" castshadow="true" />
     <light name="side" pos="1.5 -1.5 2" dir="-0.6 0.6 -0.8" diffuse="0.5 0.5 0.55" />
+    <geom name="floor" type="plane" size="0 0 0.05" material="groundplane" pos="0 0 -0.067552" contype="1" conaffinity="1"/>
   
   <body name="rack_actual" pos="0.653311 -0.000930 0.241448"
         quat="0.5 0.5 0.5 0.5">

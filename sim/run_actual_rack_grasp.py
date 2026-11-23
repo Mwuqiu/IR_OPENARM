@@ -75,13 +75,8 @@ def dynamic_xml(ideal_weld: bool = False, floor: bool = True) -> str:
               body2="rack_actual" active="false" solref=".02 1"
               solimp=".9 .95 .001" />"""
     xml = xml.replace("<equality>", "<equality>" + weld, 1)
-    if floor:
-        xml = xml.replace(
-            "</worldbody>",
-            '  <geom name="test_floor" type="plane" pos="0 0 -0.09" '
-            'size="0 0 .05" contype="1" conaffinity="1" friction="1.2 .02 .002"/>\n</worldbody>',
-            1,
-        )
+    if not floor:
+        xml = re.sub(r'\s*<geom name="floor"[^>]*/>', '', xml, count=1)
     return xml
 
 

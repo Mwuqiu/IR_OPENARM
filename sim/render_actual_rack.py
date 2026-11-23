@@ -42,11 +42,18 @@ def stl_bounds(path: Path) -> tuple[np.ndarray, np.ndarray]:
     return xyz.min(axis=0), xyz.max(axis=0)
 
 
-def clean_teleop_xml() -> str:
+def clean_teleop_xml(ground_z: float) -> str:
     xml = (SIM / "openarm_v2_teleop.xml").read_text()
-    # The preview is deliberately only the arms and the supplied rack: remove
-    # the teleop floor as well as task assets (teleop has no task assets).
-    xml = re.sub(r'\s*<geom name="floor"[^>]*/>', "", xml)
+    # Keep a clean ground plane, placed exactly at the lowest point of the
+    # imported CAD rack. This prevents the model from appearing to float.
+    xml = re.sub(
+        r'<geom name="floor"[^>]*/>',
+        f'<geom name="floor" type="plane" size="0 0 0.05" '
+        f'material="groundplane" pos="0 0 {ground_z:.6f}" '
+        'contype="1" conaffinity="1"/>',
+        xml,
+        count=1,
+    )
     xml = re.sub(
         r'(<mujoco[^>]*>)',
         r'\1\n<visual><global offwidth="1280" offheight="720"/></visual>',
@@ -97,7 +104,8 @@ def main() -> None:
     )
     mesh_pos = -source_center
 
-    xml = clean_teleop_xml()
+    ground_z = float(body_center[2] - vertical_half)
+    xml = clean_teleop_xml(ground_z)
     xml = xml.replace(
         "<worldbody>",
         """<asset>
@@ -153,6 +161,7 @@ def main() -> None:
     print("source span mm:", source_span * 1000.0)
     print("grasp hooks m:", hooks)
     print("rack body center m:", body_center)
+    print("ground z m:", ground_z)
     print("wrote:", OUT_XML)
     print("rendered: logs/actual_{front,side,grasp,top}.jpg")
 
