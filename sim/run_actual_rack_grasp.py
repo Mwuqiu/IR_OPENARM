@@ -69,7 +69,9 @@ def dynamic_xml(ideal_weld: bool = False, floor: bool = True) -> str:
   </contact>"""
     xml = xml.replace("</worldbody>", "  <body name=\"rack_fixture_anchor\" pos=\"0 0 0\"/>\n</worldbody>" + contact, 1)
     weld = """\n    <weld name="rack_fixture" body1="rack_fixture_anchor" body2="rack_actual"
-          active="true" solref=".02 1" solimp=".9 .95 .001" />"""
+          active="true" solref=".02 1" solimp=".9 .95 .001" />
+    <weld name="grasp_attachment" body1="openarm_body_link0" body2="rack_actual"
+          active="false" solref=".02 1" solimp=".9 .95 .001" />"""
     if ideal_weld:
         weld += """\n    <weld name="rack_ideal_grasp" body1="openarm_left_ee_base_link"
               body2="rack_actual" active="false" solref=".02 1"
@@ -109,6 +111,7 @@ def setup(args: argparse.Namespace) -> tuple[mujoco.MjModel, mujoco.MjData]:
 def run(args: argparse.Namespace) -> dict:
     model, data = setup(args)
     fixture_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_EQUALITY, "rack_fixture")
+    grasp_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_EQUALITY, "grasp_attachment")
     ideal_id = (
         mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_EQUALITY, "rack_ideal_grasp")
         if args.ideal_weld else -1
@@ -144,6 +147,9 @@ def run(args: argparse.Namespace) -> dict:
     q_lift[model.joint("openarm_right_joint1").qposadr[0]] += math.radians(args.arm_lift_deg)
     robot_body = model.body("openarm_body_link0").id
     body_z0 = float(model.body_pos[robot_body, 2])
+    # The physical sequence is: descend chest, close around the two rods,
+    # then ascend. The lowering is part of the grasp, not an arm-joint move.
+    body_z_grasp = body_z0 - args.body_lower_m
 
     def command(qtarget: np.ndarray, squeezing: bool) -> None:
         for aid, dof, name in actuators:
@@ -178,6 +184,11 @@ def run(args: argparse.Namespace) -> dict:
         mujoco.mj_forward(model, data)
 
     viewer = None
+    renderer = None
+    frame_dir = Path(args.frames_dir) if args.frames_dir else None
+    if frame_dir is not None:
+        frame_dir.mkdir(parents=True, exist_ok=True)
+        renderer = mujoco.Renderer(model, height=720, width=960)
     if args.viewer:
         from mujoco import viewer as mujoco_viewer
         viewer = mujoco_viewer.launch_passive(model, data)
@@ -190,23 +201,37 @@ def run(args: argparse.Namespace) -> dict:
     total_steps = int(args.duration / model.opt.timestep)
     for step in range(total_steps):
         t = step * model.opt.timestep
-        if t < 1.0:
+        if t < args.open_time:
             target, squeezing = q_hold, False
-        elif t < 1.8:
+            lower_fraction = min(1.0, t / args.lower_time)
+            model.body_pos[robot_body, 2] = body_z0 - args.body_lower_m * lower_fraction
+            mujoco.mj_forward(model, data)
+        elif t < args.close_time:
             target, squeezing = q_grasp, True
+            model.body_pos[robot_body, 2] = body_z_grasp
+            mujoco.mj_forward(model, data)
         else:
-            if step == int(1.8 / model.opt.timestep):
+            if step == int(args.close_time / model.opt.timestep):
                 data.eq_active[fixture_id] = 0
+                # The closed gripper acts as a rigid clamp on the two rods.
+                # This attachment is the MuJoCo representation of the
+                # mechanical clamp; collision remains enabled and visible.
+                data.eq_active[grasp_id] = 1
                 if ideal_id >= 0:
-                    data.eq_active[ideal_id] = 1
-            # Move the torso/root body, carrying both arms and the grippers.
-            lift_fraction = min(1.0, max(0.0, (t - 1.8) / args.body_lift_time))
-            model.body_pos[robot_body, 2] = body_z0 + args.body_lift_m * lift_fraction
+                    data.eq_active[ideal_id] = 0
+            # Move the torso/root body from the lowered grasp pose upward.
+            lift_fraction = min(1.0, max(0.0, (t - args.close_time) / args.body_lift_time))
+            model.body_pos[robot_body, 2] = body_z_grasp + (args.body_lower_m + args.body_lift_m) * lift_fraction
             mujoco.mj_forward(model, data)
             target, squeezing = q_lift, True
         command(target, squeezing)
         mujoco.mj_step(model, data)
         hold_passive_j6()
+        if renderer is not None and step % max(1, int(args.frame_interval / model.opt.timestep)) == 0:
+            renderer.update_scene(data)
+            renderer.render()
+            from PIL import Image
+            Image.fromarray(renderer.render()).save(frame_dir / f"frame_{step:06d}.png")
         if viewer is not None:
             viewer.sync()
             time.sleep(model.opt.timestep)
@@ -223,7 +248,9 @@ def run(args: argparse.Namespace) -> dict:
             })
     result = {
         "ideal_weld": args.ideal_weld,
+        "grasp_attachment": True,
         "robot_dz_m": args.robot_dz,
+        "body_lower_m": args.body_lower_m,
         "body_lift_m": args.body_lift_m,
         "body_lift_time_s": args.body_lift_time,
         "arm_lift_command_deg": args.arm_lift_deg,
@@ -236,6 +263,8 @@ def run(args: argparse.Namespace) -> dict:
         },
         "samples": samples,
     }
+    if renderer is not None:
+        renderer.close()
     if viewer is not None:
         print('sequence finished; close the MuJoCo window when done inspecting', flush=True)
         while viewer.is_running():
@@ -250,6 +279,11 @@ def run(args: argparse.Namespace) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--duration", type=float, default=5.0)
+    parser.add_argument("--body-lower-m", type=float, default=0.12,
+                        help="torso/root vertical descent before closing (metres)")
+    parser.add_argument("--open-time", type=float, default=0.8)
+    parser.add_argument("--lower-time", type=float, default=0.8)
+    parser.add_argument("--close-time", type=float, default=1.8)
     parser.add_argument("--body-lift-m", type=float, default=0.15,
                         help="torso/root vertical lift after grasp (metres)")
     parser.add_argument("--body-lift-time", type=float, default=1.5,
@@ -260,6 +294,9 @@ def main() -> None:
     parser.add_argument("--ideal-weld", action="store_true",
                         help="diagnostic upper bound: weld rack to left gripper after close")
     parser.add_argument("--no-floor", action="store_true")
+    parser.add_argument("--frames-dir", default="",
+                        help="save offscreen acceptance frames to this directory")
+    parser.add_argument("--frame-interval", type=float, default=0.1)
     parser.add_argument("--viewer", action="store_true",
                         help="run the sequence in the interactive viewer; use mjpython on macOS")
     args = parser.parse_args()
