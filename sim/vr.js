@@ -30,7 +30,7 @@ const fragment='precision mediump float;varying vec2 texUV;uniform sampler2D scr
 const activeModes={enable:'hold',gravity:'gravity',vr:'vr',hold:'hold',ready:'moving_ready',zero:'moving_zero',route:'moving_route',strong:'strong',disable:'disabled'};
 function hardware(){return telemetry.control?.backend==='hardware';}
 function fresh(){return connected&&receivedAt>0&&performance.now()-receivedAt<1800;}
-function can(action){return !observing&&(!desktopConsole||hardware()||['status','hold','vr','ready','stop','disable','reset_task','recalibrate','calibrate_start','calibrate_finish','record','record_stop','replay','jog','goto','strong','gravity','route','route_back'].includes(action))&&fresh()&&(telemetry.control?.allowed_actions||[]).includes(action)&&(!pending||['hold','disable','input_pause'].includes(action));}
+function can(action){return !observing&&(!desktopConsole||hardware()||['status','hold','vr','ready','stop','disable','reset_task','recalibrate','calibrate_start','calibrate_finish','record','record_stop','replay','jog','goto','strong','gravity','route','route_back'].includes(action))&&fresh()&&(telemetry.control?.allowed_actions||[]).includes(action)&&(!pending||['hold','disable','input_pause','jog','goto','record','record_stop','replay'].includes(action));}
 function transmit(value){if(ws?.readyState===WebSocket.OPEN&&ws.bufferedAmount<16384){ws.send(JSON.stringify({session:sessionId,...value}));return true;}return false;}
 function sendAction(action,inputStarted=false,extra=null){
  if(action==='exit_xr'){holdIfEnabled();session?.end().catch(e=>{connectionIssue=e.message;renderStatus();});return;}
