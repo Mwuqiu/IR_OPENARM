@@ -46,7 +46,11 @@ function sendAction(action,inputStarted=false,extra=null){
  }
  const pkt={action,request_id:id};
  if(extra)Object.assign(pkt,extra);
- transmit(pkt);renderStatus();
+ if(!transmit(pkt)){
+  // ws may have closed during a prompt() dialog; reconnect and retry once
+  reconnect();
+  setTimeout(()=>{transmit(pkt);renderStatus();},600);
+ }else renderStatus();
 }
 function startQuestInput(next=null){
  if(!desktopConsole||!hardware()||!fresh()||pending||!telemetry.webxr?.remote_start_supported)return;
