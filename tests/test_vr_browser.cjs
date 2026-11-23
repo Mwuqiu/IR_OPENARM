@@ -279,3 +279,18 @@ console.log('Simulation connection failures never request hardware pairing codes
  assert.equal(socket.sent.at(-1).action,'input_pause');
  console.log('Continuous A/B/X/Y disabled and XR interruption uses grip-release rearm');
 }
+
+// Web lift buttons: holding repeats lift_up, release sends lift_stop, and nothing is sent unless the server allows it.
+{
+ const {context,socket}=make();
+ socket.onmessage({data:JSON.stringify({control:{backend:'hardware',enabled:true,mode:'hold',local_authorized:true,allowed_actions:['hold','disable','lift_up','lift_down','lift_stop']},lift:{configured:true,enabled:true,state:'hold',message:'升降保持'}})});
+ vm.runInContext("liftStart('up')",context);
+ assert.equal(socket.sent.at(-1).action,'lift_up');
+ vm.runInContext("liftStop()",context);
+ assert.equal(socket.sent.at(-1).action,'lift_stop');
+ const n=socket.sent.length;
+ socket.onmessage({data:JSON.stringify({control:{backend:'hardware',enabled:true,mode:'gravity',local_authorized:true,allowed_actions:['hold','disable']},lift:{configured:true,enabled:true,state:'hold'}})});
+ vm.runInContext("liftStart('down')",context);
+ assert.equal(socket.sent.length,n);
+}
+console.log('Web lift hold-to-move checks passed');

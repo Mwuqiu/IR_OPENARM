@@ -332,6 +332,48 @@ class BackendTests(unittest.TestCase):
             self.cycle(b, plant, [buttons(upper=True)])
         self.assertEqual(b.lift.state, 'hold')
 
+    def web(self, action):
+        return {'session': 'console', 'action': action}
+
+    def test_console_lift_buttons_move_while_held_and_stop_on_release(self):
+        b, plant = self.enabled()
+        self.assertIn('lift_up', b.status()['control']['allowed_actions'])
+        for _ in range(45):
+            self.cycle(b, plant, [self.web('lift_up')])
+        self.assertIsNone(b.fault)
+        self.assertEqual(b.status()['lift']['state'], 'up')
+        self.assertLess(plant.v, -.4)
+        self.cycle(b, plant, [self.web('lift_stop')])
+        for _ in range(60):
+            self.cycle(b, plant)
+        self.assertEqual(b.status()['lift']['state'], 'hold')
+        for _ in range(45):
+            self.cycle(b, plant, [self.web('lift_down')])
+        self.assertEqual(b.status()['lift']['state'], 'down')
+        self.assertGreater(plant.v, .1)
+
+    def test_console_lift_silence_is_the_deadman(self):
+        b, plant = self.enabled()
+        for _ in range(30):
+            self.cycle(b, plant, [self.web('lift_up')])
+        self.assertEqual(b.lift.state, 'up')
+        b.lift.request_time -= 1.   # the page stopped repeating (closed tab / lost link)
+        for _ in range(60):
+            self.cycle(b, plant)
+        self.assertEqual(b.lift.state, 'hold')
+        self.assertIsNone(b.fault)
+
+    def test_web_hold_wins_over_idle_pose_packets_and_gravity_locks_it(self):
+        b, plant = self.enabled()
+        for _ in range(45):
+            self.cycle(b, plant, [self.web('lift_up'), buttons()])
+        self.assertEqual(b.status()['lift']['state'], 'up')
+        b.action('gravity')
+        self.assertNotIn('lift_up', b.status()['control']['allowed_actions'])
+        for _ in range(60):
+            self.cycle(b, plant, [self.web('lift_up')])
+        self.assertEqual(b.lift.state, 'hold')
+
     def test_disable_includes_lift_and_lift_fault_disables_everything(self):
         b, plant = self.enabled()
         self.assertTrue(b.disable('test'))

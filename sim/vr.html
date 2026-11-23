@@ -25,6 +25,15 @@
 <section class="feeds" id="camera-feeds" aria-label="三路相机" hidden><figure><figcaption>01 / 左腕相机<span>LEFT WRIST</span></figcaption><img id="preview-left_wrist" alt="左腕实时画面"><div class="joints" id="joints-left">J1 —　J2 —　J3 —　J4 —　J5 —　J6 —　J7 —</div></figure><figure><figcaption>02 / 胸前相机<span>CHEST · LIVE</span></figcaption><img id="preview-chest" alt="胸前双臂实时画面"><div class="joints" id="motion-state">等待仿真画面</div></figure><figure><figcaption>03 / 右腕相机<span>RIGHT WRIST</span></figcaption><img id="preview-right_wrist" alt="右腕实时画面"><div class="joints" id="joints-right">J1 —　J2 —　J3 —　J4 —　J5 —　J6 —　J7 —</div></figure></section>
 <div class="section-head"><h2>模式与动作</h2><small>头显内：指向按钮、扣扳机选择；校准成功后，按住内侧握把键跟随</small></div>
 <section class="controls" id="controls" aria-label="模式控制"></section>
+<section id="lift-panel" hidden>
+<div class="section-head"><h2>升降平台</h2><small>按住按钮，或按住键盘 W / ↑ 上升、S / ↓ 下降；松手立即停并保持高度，空格键急停</small></div>
+<div class="controls" style="grid-template-columns:repeat(3,1fr)">
+<button id="lift-up" class="control" style="touch-action:none;user-select:none;-webkit-user-select:none" disabled><span class="icon">W ↑</span><strong>▲ 上升（按住）</strong><small>松手即停并保持</small></button>
+<button id="lift-down" class="control" style="touch-action:none;user-select:none;-webkit-user-select:none" disabled><span class="icon">S ↓</span><strong>▼ 下降（按住）</strong><small>松手即停并保持</small></button>
+<button id="lift-stop" class="control" disabled><span class="icon">SPACE</span><strong>■ 停止升降</strong><small>立即停并保持当前高度</small></button>
+</div>
+<div class="note" id="lift-status" role="status"></div>
+</section>
 <div class="note" id="backend-note">模式与使能状态以连接后的服务端反馈为准。回零是运动至零位，不会重设编码器零点。</div>
 <p id="task-help" hidden class="note">桌面任务：将橙色方块放入蓝色篮子。双指接触后辅助夹持；A / X 或“重置方块”重新开始。该场景禁用回零。</p>
 <footer class="footer"><span id="operation-help">握把：对应臂跟随 / 松开保持　·　扳机：逐渐张开夹爪</span><span>主体碰撞未启用 · 功能以当前场景与模式为准</span></footer>

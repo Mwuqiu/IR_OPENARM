@@ -111,6 +111,7 @@ class DualHardwareVR:
         # Optional VRLift on its own bus; attach before preflight (see vr_lift.py).
         self.lift=None
         self.lift_row=None
+        self.web_lift=None   # (direction, received) of the console's hold-to-move lift button
         # False when the start pose is physically constrained (e.g. arms resting
         # on the chassis): the unmodelled ready/zero paths are not offered.
         self.pose_moves=True
@@ -760,6 +761,21 @@ class DualHardwareVR:
                 s.model[i].check(self.frames[side][i]['q_rad'],s.safety.limit_margin_rad if margin
                                  else -self.config.get('initial_recovery_margin_rad',.005))
 
+    LIFT_WEB={'lift_up':'up','lift_down':'down','lift_stop':None}
+
+    def web_lift_fresh(self,now):
+        w=self.web_lift
+        return w is not None and now-w[1]<=.35
+
+    def web_lift_request(self,action,received):
+        # The console page repeats lift_up/lift_down (~12 Hz) while a button/key is held and
+        # sends lift_stop on release. Silence is the deadman: VRLift ignores a request older
+        # than input_timeout_s, so a closed page or lost link ends in an active hold.
+        if not (self.lift and self.enabled and not self.fault):return
+        direction=self.LIFT_WEB[action]
+        self.web_lift=None if direction is None else (direction,received)
+        self.lift.set_request(direction,received)
+
     def allowed_actions(self):
         if self.fault:return ['status','disable']
         if not self.authorized:return ['status','disable']
@@ -774,6 +790,8 @@ class DualHardwareVR:
             if self.sim.mode=='gravity' and self.recording is None:out.append('record')
             if self.recording is not None:out.append('record_stop')
             if self.last_recording is not None and self.sim.mode in ('hold','gravity'):out.append('replay')
+        if self.lift and self.transition is None and self.route_run is None and self.sim.mode in ('hold','vr','strong'):
+            out+=['lift_up','lift_down','lift_stop']
         return out
 
     def action(self,action,request_id=None,now=None,jog=None):
@@ -1163,7 +1181,7 @@ class DualHardwareVR:
             for p,received in packets:
                 if interrupt():raise HardwareStop('web disable')
                 if p is None:
-                    if self.lift:self.lift.set_request(None,received)
+                    if self.lift and not self.web_lift_fresh(received):self.lift.set_request(None,received)
                     self.connection_lost();continue
                 if now-received>self.config['input_timeout_s']:
                     if isinstance(p,dict) and 'action' not in p and not fresh_pose:
@@ -1176,6 +1194,11 @@ class DualHardwareVR:
                 # command starts no ongoing stream, and treating it as a heartbeat makes
                 # any console-triggered motion abort 0.8 s later as a false input loss.
                 if 'action' not in p:self.last_packet=now
+                if p.get('action') in self.LIFT_WEB:
+                    # Console hold-to-move lift buttons are not mode actions: no request id,
+                    # no last_action, no heartbeat. The lift's own deadman ends the motion.
+                    self.web_lift_request(p['action'],received)
+                    continue
                 if 'action' in p:
                     was_enabled=self.enabled
                     self.action(p['action'],p.get('request_id'),now,jog=p.get('jog'))
@@ -1198,7 +1221,7 @@ class DualHardwareVR:
                 elif self.enabled:
                     if self.lift:
                         from .vr_lift import lift_command
-                        self.lift.set_request(lift_command(p),received)
+                        if not self.web_lift_fresh(received):self.lift.set_request(lift_command(p),received)
                     old_session=self.sim.session
                     before={side:(a['engaged'],a['origin']) for side,a in self.sim.arms.items()}
                     try:

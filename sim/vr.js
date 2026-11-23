@@ -97,6 +97,59 @@ function checkHardwareCalibration(){
 }
 // Edge only: a button held at entry/reconnect/tracking recovery cannot execute.
 function resetTask(){if(telemetry.task)sendAction('reset_task');}
+// ---- Lift: hold a button / key to move, release to stop. The page repeats the request
+// every 80 ms; the backend deadman (0.3 s) stops and holds if the repeats ever cease.
+var liftState={dir:null,timer:null};
+function canLift(){return !observing&&hardware()&&fresh()&&(telemetry.control?.allowed_actions||[]).includes('lift_up');}
+function liftTick(){
+ liftState.timer=null;
+ if(!liftState.dir)return;
+ if(!canLift()){liftStop();return;}
+ transmit({action:liftState.dir==='up'?'lift_up':'lift_down'});
+ liftState.timer=setTimeout(liftTick,80);
+}
+function liftStart(dir){
+ if(!canLift()||liftState.dir===dir)return;
+ if(liftState.timer!==null){clearTimeout(liftState.timer);liftState.timer=null;}
+ liftState.dir=dir;liftTick();renderLift();
+}
+function liftStop(){
+ const moving=liftState.dir!==null;
+ liftState.dir=null;
+ if(liftState.timer!==null){clearTimeout(liftState.timer);liftState.timer=null;}
+ if(moving)transmit({action:'lift_stop'});
+ renderLift();
+}
+function renderLift(){
+ const l=telemetry.lift||{},show=hardware()&&!observing&&!!l.configured,ok=canLift(),dir=liftState?.dir;
+ $('#lift-panel').hidden=!show;
+ for(const id of ['#lift-up','#lift-down','#lift-stop'])$(id).disabled=!ok;
+ $('#lift-up').classList.toggle('active',dir==='up');
+ $('#lift-down').classList.toggle('active',dir==='down');
+ let text='';
+ if(!l.configured)text='';
+ else if(!l.enabled)text='升降未使能：先点「使能并保持」；失能时平台不自锁，会缓慢下滑。';
+ else if(!ok)text='当前模式或正在运动，升降已锁定（需在位置保持 / VR / 全力矩模式且双臂不在运动中），当前高度保持。';
+ else text=(l.message||'升降保持')+(typeof l.travel_deg==='number'?` · 本次累计行程 ${l.travel_deg.toFixed(0)}°（电机角，上升为正）`:'')+(typeof l.torque_nm==='number'?` · 力矩 ${l.torque_nm.toFixed(1)} Nm`:'');
+ $('#lift-status').textContent=text;
+}
+for(const [id,dir] of [['#lift-up','up'],['#lift-down','down']]){
+ const b=$(id);
+ b.onpointerdown=e=>{e.preventDefault?.();try{b.setPointerCapture?.(e.pointerId);}catch(_){}liftStart(dir);};
+ b.onpointerup=b.onpointercancel=b.onlostpointercapture=()=>liftStop();
+ b.oncontextmenu=e=>{e.preventDefault?.();return false;};
+}
+$('#lift-stop').onclick=()=>liftStop();
+const liftKey=e=>({ArrowUp:'up',KeyW:'up',ArrowDown:'down',KeyS:'down'})[e.code]||null;
+document.addEventListener?.('keydown',e=>{
+ if(e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName||''))return;
+ if(e.code==='Space'&&liftState.dir){e.preventDefault();liftStop();return;}
+ const dir=liftKey(e);
+ if(dir&&canLift()){e.preventDefault();liftStart(dir);}
+});
+document.addEventListener?.('keyup',e=>{const dir=liftKey(e);if(dir&&liftState.dir===dir)liftStop();});
+window.addEventListener?.('blur',()=>liftStop());
+document.addEventListener?.('visibilitychange',()=>{if(document.hidden)liftStop();});
 for(const a of P.actions){
  const button=document.createElement('button');button.className='control'+(a.id==='disable'?' danger':'');button.id='action-'+a.id;
  button.innerHTML=`<span class="icon">${a.icon}</span><strong>${a.title}</strong><small>${a.hint}</small>`;
@@ -199,7 +252,7 @@ function renderStatus(){
  else if(telemetry.task)message='桌面取放任务已就绪。方块稳定落入篮内后显示成功；此场景禁止回零。';
  if(hardware()&&c.enabled&&telemetry.lift?.configured&&['up','down','stalled'].includes(telemetry.lift.state))message+=' · '+telemetry.lift.message;
  if(hardware()&&c.enabled&&c.effort_warnings?.length)message+=' · 软件力矩限幅/反馈超预算，继续输出：'+c.effort_warnings.map(w=>(w.side==='left'?'左':'右')+'J'+w.motor+' '+w.duration_s.toFixed(1)+'秒').join('，')+'。请观察是否打滑或下移；可手动保持或失能。';
- $('#status').textContent=message;$('#status').classList.toggle('error',isFresh&&(!!c.fault||!!c.motion_inhibit||c.last_action?.ok===false));
+ renderLift();$('#status').textContent=message;$('#status').classList.toggle('error',isFresh&&(!!c.fault||!!c.motion_inhibit||c.last_action?.ok===false));
  $('#motion-state').textContent=telemetry.task?`取放状态 / ${telemetry.task.state}`:isFresh?`关节峰值速度　左 ${telemetry.left?.max_speed_deg_s||0}°/s　右 ${telemetry.right?.max_speed_deg_s||0}°/s`:'等待仿真画面';
 }
 function connect(){
