@@ -2,6 +2,7 @@
 """Open an interactive MuJoCo viewer for the supplied rack and saved grasp pose."""
 from __future__ import annotations
 
+import argparse
 import math
 import time
 from pathlib import Path
@@ -18,6 +19,10 @@ POSE_DEG = {
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--robot-dz', type=float, default=0.0,
+                        help='robot base vertical offset in metres; U/D in viewer changes ±1 cm')
+    args = parser.parse_args()
     model = mujoco.MjModel.from_xml_path(str(MODEL))
     data = mujoco.MjData(model)
     for side, q_deg in POSE_DEG.items():
@@ -27,14 +32,34 @@ def main() -> None:
             ] = math.radians(angle)
         for finger in ("finger_joint1", "finger_joint2"):
             data.qpos[model.joint(f"openarm_{side}_{finger}").qposadr[0]] = 0.0
+    robot_body = model.body('openarm_body_link0').id
+    robot_z = float(args.robot_dz)
+    model.body_pos[robot_body, 2] = robot_z
     mujoco.mj_forward(model, data)
 
-    with mujoco.viewer.launch_passive(model, data) as viewer:
+    def move_robot_z(delta: float) -> None:
+        nonlocal robot_z
+        robot_z += delta
+        with viewer.lock():
+            model.body_pos[robot_body, 2] = robot_z
+            mujoco.mj_forward(model, data)
+        print(f'robot vertical offset: {robot_z:+.3f} m', flush=True)
+
+    def key_callback(key: int) -> None:
+        # GLFW key codes for U/D; keep the adjustment deliberately coarse and
+        # reversible so the operator can align the grasp visually.
+        if key in (ord('u'), ord('U')):
+            move_robot_z(+0.01)
+        elif key in (ord('d'), ord('D')):
+            move_robot_z(-0.01)
+
+    with mujoco.viewer.launch_passive(model, data, key_callback=key_callback) as viewer:
         # Start at the grasp area; the user can orbit/zoom with the mouse.
         viewer.cam.lookat[:] = [0.653, 0.0, 0.45]
         viewer.cam.distance = 1.2
         viewer.cam.azimuth = 180
         viewer.cam.elevation = -18
+        print('U: robot up 1 cm | D: robot down 1 cm', flush=True)
         while viewer.is_running():
             viewer.sync()
             time.sleep(1 / 60)
