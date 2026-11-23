@@ -18,9 +18,9 @@ class CompensatedHardwareVR(DualHardwareVR):
         self.parking_damping_scale=np.ones(7)
         self.continuous_velocity_feedforward=continuous_velocity_feedforward
 
-    def action(self,action,request_id=None,now=None):
+    def action(self,action,request_id=None,now=None,jog=None):
         before=self.sim.mode
-        super().action(action,request_id,now)
+        super().action(action,request_id,now,jog=jog)
         if before=='gravity' and self.sim.mode!='gravity':
             # No compensation was sent during drag. Its dormant state must not
             # reappear as a torque step when the position ramp starts at zero.
