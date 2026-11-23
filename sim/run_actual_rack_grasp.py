@@ -4,10 +4,10 @@
 Sequence:
   0–1.0 s  rack fixture holds the CAD rack; both grippers open
   1.0–1.8 s grippers close with squeeze torque
-  1.8 s     fixture releases; the arms attempt a symmetric J1 lift
+  1.8 s     fixture releases; the torso/root body raises both arms together
 
-J6 is never commanded: its motor control is zero and a stiff spring models the
-operator's mechanical-stop privilege.  The CAD mesh remains the collision body;
+J6 is never commanded: its motor control is zero and the saved stop pose is
+re-applied after each physics step. The CAD mesh remains the collision body;
 only the finger collision geoms are enabled for this experiment.
 """
 from __future__ import annotations
@@ -142,9 +142,13 @@ def run(args: argparse.Namespace) -> dict:
     for side in ("left", "right"):
         for name in ("finger_joint1", "finger_joint2"):
             q_grasp[model.joint(f"openarm_{side}_{name}").qposadr[0]] = 0.0
+    # Optional arm-joint lift is a separate diagnostic. The normal experiment
+    # moves the torso/root body, like the physical lift platform.
     q_lift = q_grasp.copy()
-    q_lift[model.joint("openarm_left_joint1").qposadr[0]] += math.radians(-args.lift_deg)
-    q_lift[model.joint("openarm_right_joint1").qposadr[0]] += math.radians(args.lift_deg)
+    q_lift[model.joint("openarm_left_joint1").qposadr[0]] += math.radians(-args.arm_lift_deg)
+    q_lift[model.joint("openarm_right_joint1").qposadr[0]] += math.radians(args.arm_lift_deg)
+    robot_body = model.body("openarm_body_link0").id
+    body_z0 = float(model.body_pos[robot_body, 2])
 
     def command(qtarget: np.ndarray, squeezing: bool) -> None:
         for aid, dof, name in actuators:
@@ -200,6 +204,10 @@ def run(args: argparse.Namespace) -> dict:
                 data.eq_active[fixture_id] = 0
                 if ideal_id >= 0:
                     data.eq_active[ideal_id] = 1
+            # Move the torso/root body, carrying both arms and the grippers.
+            lift_fraction = min(1.0, max(0.0, (t - 1.8) / args.body_lift_time))
+            model.body_pos[robot_body, 2] = body_z0 + args.body_lift_m * lift_fraction
+            mujoco.mj_forward(model, data)
             target, squeezing = q_lift, True
         command(target, squeezing)
         mujoco.mj_step(model, data)
@@ -221,8 +229,11 @@ def run(args: argparse.Namespace) -> dict:
     result = {
         "ideal_weld": args.ideal_weld,
         "robot_dz_m": args.robot_dz,
-        "lift_command_deg": args.lift_deg,
+        "body_lift_m": args.body_lift_m,
+        "body_lift_time_s": args.body_lift_time,
+        "arm_lift_command_deg": args.arm_lift_deg,
         "rack_final_pos_m": data.xpos[rack_body].tolist(),
+        "robot_body_z_m": float(model.body_pos[robot_body, 2]),
         "rack_final_vel_m_s": data.cvel[rack_body, 3:].tolist(),
         "j6_final_deg": {
             side: math.degrees(data.qpos[model.joint(f"openarm_{side}_joint6").qposadr[0]])
@@ -244,7 +255,12 @@ def run(args: argparse.Namespace) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--duration", type=float, default=5.0)
-    parser.add_argument("--lift-deg", type=float, default=15.0)
+    parser.add_argument("--body-lift-m", type=float, default=0.15,
+                        help="torso/root vertical lift after grasp (metres)")
+    parser.add_argument("--body-lift-time", type=float, default=1.5,
+                        help="seconds over which the torso rises")
+    parser.add_argument("--arm-lift-deg", type=float, default=0.0,
+                        help="optional separate J1 diagnostic; default is no arm-joint lift")
     parser.add_argument("--robot-dz", type=float, default=0.0)
     parser.add_argument("--ideal-weld", action="store_true",
                         help="diagnostic upper bound: weld rack to left gripper after close")
