@@ -102,6 +102,8 @@ class DualHardwareVR:
         self.log=log or (lambda row:None)
         self.passive_joints=frozenset(config.get('passive_joints', []))
         self.passive_feedback_stale={}
+        self.recording=None     # None or {'start': monotonic_s, 'frames': [...]}
+        self.last_recording=None  # finished recording, available for replay
         for s in sessions.values():
             s.passive_joints=self.passive_joints
             s.passive_event=self.event
@@ -299,6 +301,48 @@ class DualHardwareVR:
                     'strong_pd':bool(route.get('strong_pd')),
                     'lift_raw':None if lift is None else float(lift),
                     'lift_tol':float(route.get('lift_tolerance_rad',.5))}
+
+    def _build_replay_route(self, frames):
+        """Build a sync route from recorded gravity-drag frames (in-memory)."""
+        cal = self.grippers.calibration if self.grippers else None
+        P = {sd: np.array([f[sd] for f in frames]) for sd in SIDES}
+        STEP = math.radians(1.)
+        active = np.array([i not in self.passive_joints for i in IDS])
+        def resample(path):
+            d = np.abs(np.diff(path[:, active], axis=0)).max(axis=1)
+            s = np.concatenate([[0.], np.cumsum(d)])
+            keep = np.concatenate([[True], np.diff(s) > 1e-6])
+            path, s = path[keep], s[keep]
+            if s[-1] < 1e-6: return path, s
+            grid = np.append(np.arange(0., s[-1], STEP), s[-1])
+            return np.stack([np.interp(grid, s, path[:, j]) for j in range(7)], axis=1), grid
+        paths = {}; svs = {}
+        for sd in SIDES:
+            paths[sd], svs[sd] = resample(P[sd])
+        ev = {sd: [] for sd in SIDES}; g0 = {sd: 0 for sd in SIDES}
+        if cal:
+            for sd in SIDES:
+                grip_key = sd + '_grip'
+                if grip_key not in frames[0]: continue
+                op, cl = cal['arms'][sd]['open_rad'], cal['arms'][sd]['closed_rad']
+                raw_g = np.array([f.get(grip_key, 0.) for f in frames])
+                d = np.abs(np.diff(P[sd][:, active], axis=0)).max(axis=1)
+                s_raw = np.concatenate([[0.], np.cumsum(d)])
+                keep = np.concatenate([[True], np.diff(s_raw) > 1e-6])
+                s_raw, raw_g = s_raw[keep], raw_g[keep]
+                if svs[sd][-1] > 1e-6:
+                    gi = np.interp(svs[sd], s_raw, raw_g)
+                else:
+                    gi = raw_g[:len(svs[sd])]
+                state = (np.abs(gi - op) < np.abs(gi - cl)).astype(int)
+                g0[sd] = int(state[0])
+                flips = [k for k in range(1, len(state)) if state[k] != state[k-1]
+                         and k + 5 <= len(state) and (state[k:k+5] == state[k]).all()]
+                ev[sd] = [{'u': float(svs[sd][k] / svs[sd][-1]) if svs[sd][-1] > 0 else 0.,
+                           'goal': int(state[k])} for k in flips]
+        return {'schema': 2, 'sync': True, 'name': 'replay', 'direction': 'replay',
+                 'paths': {sd: paths[sd].tolist() for sd in SIDES}, 'events': ev,
+                 'start_grip': g0, 'end_mode': 'gravity', 'strong_pd': True, 'source': 'live_record'}
 
     def start_jog(self,now,deltas):
         """Bounded relative move: smooth both-arm jog of the given joints by the
@@ -723,7 +767,10 @@ class DualHardwareVR:
         if self.transition is None and self.route_run is None:
             out+=['gravity','vr']+(['ready','zero'] if self.pose_moves else [])
             if self.route is not None and self.sim.mode=='hold':out+=['route','route_back']
-            if self.sim.mode in ('hold','gravity'):out+=['strong','jog']
+            if self.sim.mode in ('hold','gravity'):out+=['strong','jog','goto']
+            if self.sim.mode=='gravity' and self.recording is None:out.append('record')
+            if self.recording is not None:out.append('record_stop')
+            if self.last_recording is not None and self.sim.mode in ('hold','gravity'):out.append('replay')
         return out
 
     def action(self,action,request_id=None,now=None,jog=None):
@@ -756,6 +803,56 @@ class DualHardwareVR:
                 self.sim.mode='strong'
                 if was_gravity:self.position_ramp=now   # stiffness comes back over ramp_s, no jump
                 self.start_strong(now)
+            elif action=='goto':
+                if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
+                    raise ValueError('请等待力矩/位置刚度渐入完成')
+                if any(abs(r['dq_rad_s'])>.15 for side,f in self.frames.items()
+                           for i,r in f.items() if i not in self.passive_joints):
+                    raise ValueError('请先保持，待双臂停稳后再移动')
+                target=jog  # reuse the jog kwarg for goto target
+                if not isinstance(target,dict) or not target:
+                    raise ValueError('goto 需要目标姿态，例如 {"left": {"j1": -24.8, ...}, "right": {...}}')
+                deltas={}
+                for sd in SIDES:
+                    sd_tgt=target.get(sd,{})
+                    for k,v in sd_tgt.items():
+                        if not (isinstance(k,str) and k.lower() in ('j1','j2','j3','j4','j5','j6','j7') and isinstance(v,(int,float))):
+                            raise ValueError(f'goto 参数无效：{sd}/{k}')
+                        j=int(k.lower()[1])
+                        if j in self.passive_joints:continue
+                        current=math.degrees(self.frames[sd][j]['q_rad'])
+                        deltas[k]=v-current
+                if not deltas:raise ValueError('goto 目标与当前位置相同')
+                self.start_jog(now,{int(k.lower()[1]):float(v) for k,v in deltas.items()})
+            elif action=='record':
+                if self.sim.mode!='gravity':raise ValueError('录制需要在重力补偿模式下进行')
+                self.recording={'start':now,'frames':[]}
+                self.event('record_start')
+                print('开始录制拖动轨迹…（结束请发 record_stop）',flush=True)
+            elif action=='record_stop':
+                if self.recording is None:raise ValueError('当前没有在录制')
+                frames=self.recording['frames']
+                self.recording=None
+                if len(frames)<10:raise ValueError(f'录制帧数太少（{len(frames)}），至少需要0.3秒')
+                self.last_recording=self._build_replay_route(frames)
+                self.event('record_stop',n_frames=len(frames),duration_s=frames[-1]['t']-frames[0]['t'])
+                print(f'录制完成：{len(frames)} 帧，{frames[-1]["t"]-frames[0]["t"]:.1f} 秒。可以 replay。',flush=True)
+            elif action=='replay':
+                if self.last_recording is None:raise ValueError('没有已录制的轨迹，请先 record')
+                if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
+                    raise ValueError('请等待力矩/位置刚度渐入完成')
+                if any(abs(r['dq_rad_s'])>.15 for side,f in self.frames.items()
+                           for i,r in f.items() if i not in self.passive_joints):
+                    raise ValueError('请先保持，待双臂停稳后再执行回放')
+                route=self.last_recording
+                self._load_sync_route(route)
+                self.reset_targets()
+                self.start_sync_route(now,back=False)
+                self.sim.mode='moving_route'
+                err={sd:float(np.max(np.abs(np.array([self.frames[sd][i]['q_rad'] for i in IDS if i not in self.passive_joints])
+                     -np.array([route['paths'][sd][0][i-1] for i in IDS if i not in self.passive_joints])))) for sd in SIDES}
+                self.event('replay_start',start_error_deg={k:math.degrees(v) for k,v in err.items()})
+                print(f'开始全力矩回放…',flush=True)
             elif action=='jog':
                 if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
                     raise ValueError('请等待力矩/位置刚度渐入完成')
@@ -1153,6 +1250,14 @@ class DualHardwareVR:
             elif self.sim.mode=='vr':self.sim.update(now,dt)
             self.reject_invalid_vr_commands()
             ik_done=time.monotonic()
+            # --- Record gravity-drag trajectory ---
+            if self.recording is not None and self.sim.mode=='gravity':
+                snap={'t':now}
+                for sd in SIDES:
+                    snap[sd]=[float(self.frames[sd][i]['q_rad']) for i in IDS]
+                    if self.grippers and self.grippers.rows.get(sd):
+                        snap[sd+'_grip']=float(self.grippers.rows[sd]['angle_rad'])
+                self.recording['frames'].append(snap)
             pending,rows={},{}
             for side in SIDES:
                 if self.sim.mode=='gravity':
