@@ -34,7 +34,8 @@ class JogTests(unittest.TestCase):
         self.assertEqual(b.sim.mode,'hold')
         for sd in ('left','right'):
             after=b.sim.arms[sd]['command']
-            self.assertAlmostEqual(math.degrees(after[0]-before[sd][0]),15.,delta=.6)
+            expected=15. if sd=='left' else -15.  # J1 is mirror-symmetric
+            self.assertAlmostEqual(math.degrees(after[0]-before[sd][0]),expected,delta=.6)
             # untouched joints stay put (passive J6 follows measured, not commanded)
             for j in (2,3,4,5,6,7):
                 self.assertLess(abs(after[j-1]-before[sd][j-1]),math.radians(.2))

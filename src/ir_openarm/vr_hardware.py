@@ -350,8 +350,11 @@ class DualHardwareVR:
         torque caps). Ends in hold; the caller may switch back to gravity."""
         before={sd:np.array([self.frames[sd][i]['q_rad'] for i in IDS]) for sd in SIDES}
         after={sd:before[sd].copy() for sd in SIDES}
+        MIRROR={1}  # J1 is mounted mirror-symmetric; right arm sign is flipped for symmetric motion
         for j,deg in deltas.items():
-            for sd in SIDES:after[sd][j-1]+=math.radians(deg)
+            for sd in SIDES:
+                sign=-1. if (sd=='right' and j in MIRROR) else 1.
+                after[sd][j-1]+=sign*math.radians(deg)
         for sd,s in self.sessions.items():
             for i in IDS:
                 if i in self.passive_joints:continue
