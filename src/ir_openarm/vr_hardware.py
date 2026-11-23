@@ -835,8 +835,17 @@ class DualHardwareVR:
                 self.recording=None
                 if len(frames)<10:raise ValueError(f'录制帧数太少（{len(frames)}），至少需要0.3秒')
                 self.last_recording=self._build_replay_route(frames)
-                self.event('record_stop',n_frames=len(frames),duration_s=frames[-1]['t']-frames[0]['t'])
-                print(f'录制完成：{len(frames)} 帧，{frames[-1]["t"]-frames[0]["t"]:.1f} 秒。可以 replay。',flush=True)
+                # persist to disk so it survives restarts
+                from datetime import datetime;from zoneinfo import ZoneInfo
+                from .paths import config_dir
+                stamp=datetime.now(ZoneInfo('Asia/Taipei')).strftime('%Y%m%d_%H%M%S')
+                out_path=config_dir()/'routes'/f'replay_{stamp}.json'
+                out_path.parent.mkdir(parents=True,exist_ok=True)
+                import json as _json
+                out_path.write_text(_json.dumps(self.last_recording,indent=1,ensure_ascii=False))
+                dur=frames[-1]['t']-frames[0]['t']
+                self.event('record_stop',n_frames=len(frames),duration_s=dur,saved=str(out_path))
+                print(f'录制完成：{len(frames)} 帧，{dur:.1f} 秒。已存 {out_path.name}，可以 replay。',flush=True)
             elif action=='replay':
                 if self.last_recording is None:raise ValueError('没有已录制的轨迹，请先 record')
                 if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
