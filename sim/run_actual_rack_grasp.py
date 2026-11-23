@@ -231,6 +231,10 @@ def run(args: argparse.Namespace) -> dict:
         "samples": samples,
     }
     if viewer is not None:
+        print('sequence finished; close the MuJoCo window when done inspecting', flush=True)
+        while viewer.is_running():
+            viewer.sync()
+            time.sleep(1 / 60)
         viewer.close()
     RESULT_JSON.parent.mkdir(parents=True, exist_ok=True)
     RESULT_JSON.write_text(json.dumps(result, indent=2, ensure_ascii=False))
