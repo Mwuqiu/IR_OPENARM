@@ -47,3 +47,5 @@
 - 2026-11-22 22:5x 重力拖动中记录的姿态（logs/identification/drag_dual_20261122_224234_730880.jsonl）：
   left  J1 -28.9° J2 -14.5° J3 3.9° J4 78.4° J5 -15.0° J6 -18.4° J7 0.4°
   right J1 28.4° J2 11.6° J3 -0.8° J4 70.9° J5 12.9° J6 19.8° J7 4.1°
+- Quest USB 调试一直“无法授权/unauthorized”：根因是 Meta VR Developer Hub 自带 adb server 占着 5037，头显授权弹窗不出或授权不落盘。修复：退出 MQDH（`osascript -e 'quit app "Meta VR Developer Hub"'`）→ `"/Applications/Meta VR Developer Hub.app/Contents/Resources/bin/adb" kill-server` → `start-server` → `devices` 应显示 `device`。只 kill-server 不退 MQDH 无效（它会立刻重拉）。
+- Quest 走 USB 遥操作（不依赖 Wi-Fi）：`vr_real` 用 `adb reverse` 映射 8451/8460，Quest 浏览器打开 `http://127.0.0.1:8460/?input=1`（127.0.0.1 是安全上下文，免证书）。`sim/quest_webxr.py` 只在 DevTools 不通（浏览器未运行）时发 VIEW intent，且 30 s 内最多一次；浏览器在跑就复用已有标签页。重复发 intent 会让浏览器卡在启动画面（2026-11-24 事故）。DevTools 在浏览器未运行时抛 `http.client.RemoteDisconnected`，不是 URLError，必须一并捕获。

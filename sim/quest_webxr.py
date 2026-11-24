@@ -4,9 +4,12 @@ Runs on the web server's async loop, never in the hardware control thread.
 No robot commands, fabricated poses, or relaxation of XR tracking validity.
 """
 import asyncio
+import http.client
 import json
 from pathlib import Path
 import shutil
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -17,9 +20,11 @@ class QuestWebXR:
     def __init__(self, port, pairing_code, serial=None, debug_port=9223, tunnel_port=None):
         self.port=port;self.pairing_code=pairing_code;self.serial=serial;self.debug_port=debug_port
         self.tunnel_port=tunnel_port or port+9
-        # Fire the VIEW intent at most once per bridge: every intent spawns a new
-        # browser task, so retrying it restarts the Quest browser in a loop.
-        self.intent_sent=False
+        # Every VIEW intent spawns a new browser task, so a retry that fires it
+        # while the browser is alive restarts the page in a loop. Only launch
+        # when the browser is not running, and at most once per launch window.
+        self.launch_interval_s=30.
+        self.last_launch=None
 
     async def adb(self,*args):
         # The Developer Hub app was renamed (Quest -> VR); accept either bundle.
@@ -43,23 +48,24 @@ class QuestWebXR:
             with opener.open(req,timeout=4) as response:return json.load(response)
         return await asyncio.to_thread(request)
 
-    async def open_page(self,url):
-        """Open the capture page. Newer Quest browsers removed DevTools
-        /json/new (HTTP 500); fall back to an Android VIEW intent and then
-        wait for the tab to appear in /json/list."""
-        try:
-            return await self.http('/json/new?'+urllib.parse.quote(url,safe=''),method='PUT')
-        except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError):
-            if not self.intent_sent:
-                self.intent_sent=True
-                await self.adb('shell','am','start','-a','android.intent.action.VIEW','-d',url)
-            for _ in range(20):
-                await asyncio.sleep(.25)
-                targets=await self.http('/json/list')
-                found=next((t for t in targets if t.get('type')=='page'
-                            and urllib.parse.urlsplit(t.get('url','')).netloc==f'127.0.0.1:{self.tunnel_port}'),None)
-                if found is not None:return found
-            raise RuntimeError('Quest 未能打开采集页（浏览器无响应或未授权调试）。')
+    async def targets(self):
+        """DevTools page list, or None when the browser is not running."""
+        try:return await self.http('/json/list')
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):return None
+
+    async def launch(self,url):
+        """Start the browser on url. Only called when DevTools is unreachable."""
+        now=time.monotonic()
+        if self.last_launch is not None and now-self.last_launch<self.launch_interval_s:
+            raise RuntimeError('Quest 浏览器正在启动，等待其就绪。')
+        self.last_launch=now
+        await self.adb('shell','am','start','-a','android.intent.action.VIEW','-d',url)
+        for _ in range(60):
+            await asyncio.sleep(.25)
+            targets=await self.targets()
+            page=next((t for t in targets or [] if t.get('type')=='page'),None)
+            if page is not None:return page
+        raise RuntimeError('Quest 浏览器未能启动（无响应或未授权调试）。')
 
     async def start(self):
         await self.adb('reverse',f'tcp:{self.port}',f'tcp:{self.port}')
@@ -69,10 +75,15 @@ class QuestWebXR:
         scheme='https' if self.tunnel_port==self.port else 'http'
         url=f'{scheme}://127.0.0.1:{self.tunnel_port}/?input=1'
         if self.pairing_code:url+=f'#pair={self.pairing_code}'
-        targets=await self.http('/json/list')
-        target=next((t for t in targets if t.get('type')=='page' and urllib.parse.urlsplit(t.get('url','')).netloc==f'127.0.0.1:{self.tunnel_port}'),None)
-        if target is None:
-            target=await self.open_page(url)
+        targets=await self.targets()
+        if targets is None:
+            target=await self.launch(url)
+        else:
+            pages=[t for t in targets if t.get('type')=='page']
+            # Prefer our page; otherwise reuse any open tab (navigated below)
+            # rather than spawning a new browser task.
+            target=next((t for t in pages if urllib.parse.urlsplit(t.get('url','')).netloc==f'127.0.0.1:{self.tunnel_port}'),None) or (pages[0] if pages else None)
+            if target is None:target=await self.launch(url)
         async with connect(target['webSocketDebuggerUrl'],proxy=None,open_timeout=4) as ws:
             sequence=0
             async def call(method,params):
