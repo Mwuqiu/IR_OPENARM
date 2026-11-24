@@ -232,6 +232,8 @@ class DualHardwareVR:
     STRONG_KP=[240.,240.,200.,200.,40.,40.,40.]
     STRONG_KD=[4.,4.,3.,3.,.8,.8,.8]
     STRONG_GRIP={'kp':100.,'kd':3.5,'budget':7.}
+    ROUTE_GRIP={'kp':60.,'kd':2.5}   # normal-gain routes; budget from route_grip_nm
+    route_grip_nm=2.5
     STRONG_STAGES=(0.,.1,.25,.5,.75,1.)
     STRONG_STAGE_S=2.5
     STRONG_LIMIT_S=1800.  # at full stage: no motor temperature is decoded, so fall back to normal hold
@@ -446,8 +448,11 @@ class DualHardwareVR:
                                      np.where(np.array([i in self.passive_joints for i in IDS]),
                                               np.array([self.sessions[sd].model[i].upper_rad for i in IDS]),
                                               plan['P'][sd].max(axis=0)))) for sd in SIDES}}
-        if self.route.get('strong_pd') and self.grippers:
-            self.grippers.strong={'kp':self.STRONG_GRIP['kp'],'kd':self.STRONG_GRIP['kd'],'budget':self.STRONG_GRIP['budget']}
+        if self.grippers:
+            # A route closes on an object, so it gets a real grip budget even when the
+            # arms use normal gains (0.8 Nm teleop budget stalled at 0.74 Nm, 2026-11-24).
+            g=self.STRONG_GRIP if self.route.get('strong_pd') else dict(self.ROUTE_GRIP,budget=self.route_grip_nm)
+            self.grippers.strong={'kp':g['kp'],'kd':g['kd'],'budget':g['budget']}
         self.route_run=run
 
     GRIP_STALL_S=2.

@@ -62,6 +62,7 @@ class VRGrippers:
         self.warnings={side:{} for side in SIDES}
         self.loss_s=.4
         self.on_event=None
+        self.squeeze_rad=.08   # route closing aims this far past the taught closed endpoint
 
     def preflight(self):
         for side,s in self.sessions.items():
@@ -170,6 +171,8 @@ class VRGrippers:
                 cal=self.calibration['arms'][side]
                 op,cl=cal['open_rad'],cal['closed_rad'];sign=1 if cl>op else -1
                 op+=sign*c['margin_rad'];cl-=sign*c['margin_rad']
+                if routed and self.route_goal[side]=='closed':
+                    cl+=sign*(c['margin_rad']+self.squeeze_rad)  # aim past the taught close: press on the object
                 if self.activated[side]:goal=cl+trigger*(op-cl)  # squeeze opens; release closes
         else:
             # No fresh clutch or UI mode switch: keep the last command, no reopen.
@@ -182,6 +185,9 @@ class VRGrippers:
         if not valid:v=0.
         target=old+v*dt
         cal=self.calibration['arms'][side];lo,hi=sorted((cal['open_rad'],cal['closed_rad']))
+        if routed and self.route_goal[side]=='closed':
+            if cal['closed_rad']>cal['open_rad']:hi+=self.squeeze_rad
+            else:lo-=self.squeeze_rad
         target=max(min(lo,old),min(max(hi,old),target))
         if not self.strong and abs(target-q)>c['tracking_error_rad']:
             self.paused[side]={'reason':'tracking_lag','error_rad':target-q,

@@ -60,7 +60,7 @@ class SyncRouteTests(unittest.TestCase):
         log = self.run_route()
         g = np.array([x[3][1] for x in log])
         arm = np.array([np.abs(x[1]['right'] - s['right']).max() / np.abs(e['right'] - s['right']).max() for x in log])
-        closed = g.min()
+        closed = g[0]   # taught close; a free fake jaw squeezes past it (route_squeeze), so min() is not 'closed'
         # first time right gripper is opened after the arm started moving
         moved = int(np.argmax(arm > .02))
         k = moved + int(np.argmax(g[moved:] > closed + .1))
