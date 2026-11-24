@@ -303,23 +303,50 @@ class DualHardwareVR:
                     'lift_raw':None if lift is None else float(lift),
                     'lift_tol':float(route.get('lift_tolerance_rad',.5))}
 
+    REPLAY_TIME_SMOOTH_S=.35    # zero-phase average of the hand-dragged samples (removes hand tremor)
+    REPLAY_PATH_SMOOTH=4        # +-points (1 deg each) triangular smoothing of the resampled path
+
     def _build_replay_route(self, frames):
-        """Build a sync route from recorded gravity-drag frames (in-memory)."""
+        """Build a sync route from recorded gravity-drag frames (in-memory).
+
+        The drag is low-pass filtered in time, resampled at 1 degree of arc and
+        smoothed again along the path, and replayed with the normal (well damped)
+        position gains: the strong-hold gains are underdamped while moving and
+        made the first hardware replay oscillate at 3-4 Hz."""
         cal = self.grippers.calibration if self.grippers else None
-        P = {sd: np.array([f[sd] for f in frames]) for sd in SIDES}
+        P = {sd: np.array([f[sd] for f in frames], dtype=float) for sd in SIDES}
         STEP = math.radians(1.)
         active = np.array([i not in self.passive_joints for i in IDS])
+        t = np.array([f.get('t', k/60.) for k, f in enumerate(frames)], dtype=float)
+        dt = float(np.median(np.diff(t))) if len(t) > 1 else 1/60.
+        half = max(0, int(round(self.REPLAY_TIME_SMOOTH_S/max(dt, 1e-3)/2)))
+        def smooth(path, half):
+            """Triangular zero-phase average with the window shrinking at the ends,
+            so the first and last points stay exactly where they were."""
+            if half < 1 or len(path) < 3: return path
+            out = path.copy()
+            for k in range(1, len(path)-1):
+                h = min(half, k, len(path)-1-k)
+                w = (h+1-np.abs(np.arange(-h, h+1))).astype(float)
+                out[k] = (w[:, None]*path[k-h:k+h+1]).sum(axis=0)/w.sum()
+            return out
         def resample(path):
             d = np.abs(np.diff(path[:, active], axis=0)).max(axis=1)
             s = np.concatenate([[0.], np.cumsum(d)])
             keep = np.concatenate([[True], np.diff(s) > 1e-6])
             path, s = path[keep], s[keep]
-            if s[-1] < 1e-6: return path, s
+            if s[-1] < 1e-6:   # arm never moved: a two-point path that stays put
+                keep = np.zeros(len(keep), bool); keep[[0, -1]] = True
+                return np.stack([path[0], path[0]]), np.zeros(2), keep
             grid = np.append(np.arange(0., s[-1], STEP), s[-1])
-            return np.stack([np.interp(grid, s, path[:, j]) for j in range(7)], axis=1), grid
-        paths = {}; svs = {}
+            return np.stack([np.interp(grid, s, path[:, j]) for j in range(7)], axis=1), grid, keep
+        paths = {}; svs = {}; raw_s = {}; kept = {}
         for sd in SIDES:
-            paths[sd], svs[sd] = resample(P[sd])
+            filtered = smooth(P[sd], half)
+            d = np.abs(np.diff(filtered[:, active], axis=0)).max(axis=1)
+            raw_s[sd] = np.concatenate([[0.], np.cumsum(d)])
+            paths[sd], svs[sd], kept[sd] = resample(filtered)
+            paths[sd] = smooth(paths[sd], self.REPLAY_PATH_SMOOTH)
         ev = {sd: [] for sd in SIDES}; g0 = {sd: 0 for sd in SIDES}
         if cal:
             for sd in SIDES:
@@ -327,23 +354,50 @@ class DualHardwareVR:
                 if grip_key not in frames[0]: continue
                 op, cl = cal['arms'][sd]['open_rad'], cal['arms'][sd]['closed_rad']
                 raw_g = np.array([f.get(grip_key, 0.) for f in frames])
-                d = np.abs(np.diff(P[sd][:, active], axis=0)).max(axis=1)
-                s_raw = np.concatenate([[0.], np.cumsum(d)])
-                keep = np.concatenate([[True], np.diff(s_raw) > 1e-6])
-                s_raw, raw_g = s_raw[keep], raw_g[keep]
+                s_raw, raw_g = raw_s[sd][kept[sd]], raw_g[kept[sd]]
                 if svs[sd][-1] > 1e-6:
                     gi = np.interp(svs[sd], s_raw, raw_g)
                 else:
                     gi = raw_g[:len(svs[sd])]
                 state = (np.abs(gi - op) < np.abs(gi - cl)).astype(int)
                 g0[sd] = int(state[0])
-                flips = [k for k in range(1, len(state)) if state[k] != state[k-1]
-                         and k + 5 <= len(state) and (state[k:k+5] == state[k]).all()]
-                ev[sd] = [{'u': float(svs[sd][k] / svs[sd][-1]) if svs[sd][-1] > 0 else 0.,
-                           'goal': int(state[k])} for k in flips]
+                last = g0[sd]
+                for k in range(1, len(state)):
+                    # a change counts once it has lasted 5 points; flicker shorter than
+                    # that must not leave a duplicate stop behind
+                    if state[k] != last and k + 5 <= len(state) and (state[k:k+5] == state[k]).all():
+                        u = float(svs[sd][k] / svs[sd][-1]) if svs[sd][-1] > 0 else 0.
+                        if 0. < u < 1.: ev[sd].append({'u': u, 'goal': int(state[k])})
+                        last = int(state[k])
         return {'schema': 2, 'sync': True, 'name': 'replay', 'direction': 'replay',
                  'paths': {sd: paths[sd].tolist() for sd in SIDES}, 'events': ev,
-                 'start_grip': g0, 'end_mode': 'gravity', 'strong_pd': True, 'source': 'live_record'}
+                 'start_grip': g0, 'end_mode': 'gravity', 'strong_pd': False, 'source': 'live_record'}
+
+    def _replay_with_approach(self, route):
+        """Prefix each arm's path with a straight joint-space move from where the arm is
+        now to the recorded start, so the replay begins with the same speed/acceleration
+        profile as the rest instead of pulling the start error in within 0.1 rad."""
+        active = np.array([i not in self.passive_joints for i in IDS])
+        STEP = math.radians(1.)
+        out = dict(route); out['paths'] = {}; out['events'] = {}
+        for sd in SIDES:
+            P = np.array(route['paths'][sd], dtype=float)
+            cur = np.array([self.frames[sd][i]['q_rad'] for i in IDS], dtype=float)
+            cur[~active] = P[0][~active]
+            d = float(np.abs(cur-P[0])[active].max()) if active.any() else 0.
+            if d > self.ROUTE_APPROACH_MAX:
+                raise ValueError(f'{sd}臂离录制起点 {math.degrees(d):.0f}°，超过 {math.degrees(self.ROUTE_APPROACH_MAX):.0f}°；请先拖到起点附近')
+            S = float(np.abs(np.diff(P[:, active], axis=0)).max(axis=1).sum())
+            n = int(math.ceil(d/STEP)) if d > math.radians(.2) else 0
+            if n:
+                P = np.vstack([cur+(P[0]-cur)*np.arange(n)[:, None]/n, P])
+            else:
+                d = 0.
+            out['paths'][sd] = P.tolist()
+            total = d+S
+            out['events'][sd] = [{'u': (d+e['u']*S)/total if total > 0 else e['u'], 'goal': e['goal']}
+                                 for e in route.get('events', {}).get(sd, [])]
+        return out
 
     def start_jog(self,now,deltas):
         """Bounded relative move: smooth both-arm jog of the given joints by the
@@ -875,14 +929,16 @@ class DualHardwareVR:
                            for i,r in f.items() if i not in self.passive_joints):
                     raise ValueError('请先保持，待双臂停稳后再执行回放')
                 route=self.last_recording
-                self._load_sync_route(route)
+                err={sd:float(np.max(np.abs(np.array([self.frames[sd][i]['q_rad'] for i in IDS if i not in self.passive_joints])
+                     -np.array([route['paths'][sd][0][i-1] for i in IDS if i not in self.passive_joints])))) for sd in SIDES}
+                self._load_sync_route(self._replay_with_approach(route))
                 self.reset_targets()
                 self.start_sync_route(now,back=False)
                 self.sim.mode='moving_route'
-                err={sd:float(np.max(np.abs(np.array([self.frames[sd][i]['q_rad'] for i in IDS if i not in self.passive_joints])
-                     -np.array([route['paths'][sd][0][i-1] for i in IDS if i not in self.passive_joints])))) for sd in SIDES}
-                self.event('replay_start',start_error_deg={k:math.degrees(v) for k,v in err.items()})
-                print(f'开始全力矩回放…',flush=True)
+                self.event('replay_start',start_error_deg={k:math.degrees(v) for k,v in err.items()},
+                           strong_pd=bool(self.route.get('strong_pd')))
+                print('开始回放（'+('全力矩' if self.route.get('strong_pd') else '普通刚度、平滑轨迹')+'）：先平滑移到录制起点'
+                      +f"（左 {math.degrees(err['left']):.0f}°、右 {math.degrees(err['right']):.0f}°）…",flush=True)
             elif action=='jog':
                 if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
                     raise ValueError('请等待力矩/位置刚度渐入完成')

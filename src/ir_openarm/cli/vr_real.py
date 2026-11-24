@@ -43,9 +43,11 @@ def main():
     p.add_argument('--route-ignore-lift',action='store_true',help='跳过示教路径的升降高度门槛（升降读数可能因多圈/手动调整偏移；操作者确认物理高度已对）')
     p.add_argument('--lift',type=Path,help='启用升降平台（DM4310 ID1，独立 USB-CAN），传入升降配置；见 config/vr_lift.example.json')
     p.add_argument('--cameras',type=Path,help='三个真实相机的显式采集配置；断流时VR保持')
+    p.add_argument('--active-j6',action='store_true',help='本次会话使能并驱动 J6（默认 J6 被动、靠机械限位）；轻载轨迹用，注意 J6 长时间受力会过温')
+    p.add_argument('--replay',type=Path,help='载入已录制的回放轨迹文件（config/routes/replay_*.json），启动后可直接点「回放」')
     p.add_argument('--no-mirror',action='store_true',help='不打开真机反馈/已下发目标的只读仿真窗口')
     args=p.parse_args()
-    for key in ('config','grippers','cameras','lift'):
+    for key in ('config','grippers','cameras','lift','replay'):
         value=getattr(args,key)
         if value is not None:setattr(args,key,value.resolve())
     c=validate_config(json.loads(args.config.read_text()))
@@ -56,6 +58,9 @@ def main():
     if tracking_path:c,tracking=load_tracking_profile(c,tracking_path)
     if args.responsive_tracking:
         print('快速响应候选：仅离线仿真验证，尚未经真机验证；须现场空载试验。',flush=True)
+    if args.active_j6:
+        c['passive_joints']=[i for i in c.get('passive_joints',[]) if i!=6]
+        print('本次 J6 使能并跟随轨迹（--active-j6）。',flush=True)
     configs={side:settings(config_dir()/f'gravity_drag_{side}.json') for side in ('left','right')}
     ports=resolve_dual_ports(json.loads((config_dir()/'dual_arm_ports.json').read_text()),list(list_ports.comports()))
     if args.grippers:
@@ -112,6 +117,11 @@ def main():
             if args.route_ignore_lift and backend.route is not None:
                 backend.route['lift_tol']=float('inf')
                 print('已跳过示教路径升降高度门槛（--route-ignore-lift）')
+        if args.replay:
+            backend.last_recording=json.loads(args.replay.read_text())
+            backend._load_sync_route(backend.last_recording)   # validate now, not at the button press
+            backend.route=None
+            print(f'已载入回放轨迹：{args.replay.name}；保持或重力补偿下点「回放」。',flush=True)
         backend.gravity_fallback=True  # position-guard trips fall back to gravity drag, not disable
         backend.preflight()
         from ir_openarm.mirror_process import model_metadata
