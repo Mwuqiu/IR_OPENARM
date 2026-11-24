@@ -153,10 +153,18 @@ def main():
                                 pass  # Nonfinite state must not hide the original fault.
                         raise
                 if viewer is not None:
-                    if hasattr(sim, 'preview_targets'):
-                        from target_gizmos import draw_targets
-                        with viewer.lock():
+                    from target_gizmos import draw_targets, draw_vr_command
+                    with viewer.lock():
+                        if hasattr(sim, 'preview_targets'):
                             draw_targets(viewer.user_scn, sim, clear=True)
+                        else:
+                            viewer.user_scn.ngeom = 0
+                        poses = {side: arm.get('intent_target')
+                                 for side, arm in sim.arms.items()
+                                 if arm.get('engaged')}
+                        actual = {side: sim.tcp(side) for side, arm in sim.arms.items()
+                                  if arm.get('engaged')}
+                        draw_vr_command(viewer.user_scn, poses, actual)
                     if hud is not None:
                         hud.update(viewer, sim.status(), now,camera_frames=bridge.camera_frames,
                                    camera_timestamp=bridge.camera_timestamp,camera_error=cameras.error,

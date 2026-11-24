@@ -11,6 +11,8 @@ import mujoco
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from target_gizmos import draw_vr_command
+
 ROOT = Path(__file__).resolve().parents[1]
 SIDES = ('left', 'right')
 
@@ -39,6 +41,7 @@ class MirrorState:
         self.metadata = None
         self.feedback = None
         self.targets = None
+        self.vr_command = None
         self.command_time = None
         self.mode = 'waiting'
         self.ended = False
@@ -57,21 +60,26 @@ class MirrorState:
             self.feedback = row['arms']
             self.mode = row['mode']
             self.targets = row['arms'] if self.mode != 'gravity' else None
+            self.vr_command = row.get('vr_command') if self.mode == 'vr' else None
             self.command_time = row['monotonic_s']
         elif kind in ('preflight', 'enable', 'mirror_feedback'):
             self.feedback = row['frames']
             self.targets = None
+            self.vr_command = None
             self.mode = 'disabled' if kind != 'enable' else 'enabling'
         elif kind == 'disable':
             self.targets = None
+            self.vr_command = None
             self.mode = 'fault' if row.get('fault') else 'disabled'
             if len(row.get('disabled_feedback', {})) == 2:
                 self.feedback = row['disabled_feedback']
         elif kind == 'action' and row.get('result', {}).get('ok'):
             # A mode request is not evidence that a new position was sent.
             self.targets = None
+            self.vr_command = None
         elif kind == 'end':
             self.targets = None
+            self.vr_command = None
             self.ended = True
             self.mode = 'ended'
 
@@ -81,10 +89,17 @@ class MirrorState:
         return max(now-float(self.feedback[s][str(i)]['feedback_monotonic_s'])
                    for s in SIDES for i in range(1,8))
 
-    def target_visible(self, now):
-        return (self.targets is not None and not self.ended and
-                0 <= self.feedback_age(now) <= .5 and
+    def _fresh(self, now):
+        return (not self.ended and 0 <= self.feedback_age(now) <= .5 and
                 self.command_time is not None and 0 <= now-self.command_time <= .5)
+
+    def target_visible(self, now):
+        return self.targets is not None and self._fresh(now)
+
+    def command_visible(self, now):
+        return (self.vr_command is not None and self.mode == 'vr' and
+                self._fresh(now) and
+                any(self.vr_command.get(side) is not None for side in SIDES))
 
 
 class MirrorScene:
@@ -105,6 +120,8 @@ class MirrorScene:
         self.tools = metadata['tcp_frames']
         self.have_feedback = False
         self.show_target = False
+        self.show_vr_command = False
+        self.vr_commands = {}
         self.errors = {}
 
     def tool(self, side, data):
@@ -114,6 +131,8 @@ class MirrorScene:
 
     def update(self, state, now):
         self.show_target = state.target_visible(now)
+        self.show_vr_command = state.command_visible(now)
+        self.vr_commands = state.vr_command if self.show_vr_command else {}
         if state.feedback is None:
             return
         self.have_feedback = True
@@ -140,25 +159,29 @@ class MirrorScene:
 
     def draw(self, scene, clear=True):
         if clear:scene.ngeom=0
-        if not self.show_target:return
+        if not self.show_target and not self.show_vr_command:return
         def add(kind,p,color,label=''):
             if scene.ngeom>=scene.maxgeom:return None
             g=scene.geoms[scene.ngeom]
             mujoco.mjv_initGeom(g,kind,np.array([.009]*3),np.array(p),np.eye(3).ravel(),np.array(color,dtype=np.float32))
             g.label=label;scene.ngeom+=1
             return g
-        for side in SIDES:
-            p,r=self.tool(side,self.target)
-            points=[self.target.xanchor[j].copy() for j in self.joints[side]]+[p]
-            for a,b in zip(points,points[1:]):
-                if np.linalg.norm(a-b)<1e-6:continue
-                g=add(mujoco.mjtGeom.mjGEOM_CAPSULE,a,[.1,.9,1.,.85])
-                if g is not None:mujoco.mjv_connector(g,mujoco.mjtGeom.mjGEOM_CAPSULE,.006,a,b)
-            for point in points:add(mujoco.mjtGeom.mjGEOM_SPHERE,point,[.1,.9,1.,1.])
-            for i,color in enumerate(([1,.15,.1,1],[.1,1,.2,1],[.2,.4,1,1])):
-                g=add(mujoco.mjtGeom.mjGEOM_ARROW,p,color)
-                if g is not None:mujoco.mjv_connector(g,mujoco.mjtGeom.mjGEOM_ARROW,.005,p,p+.1*r[:,i])
-            add(mujoco.mjtGeom.mjGEOM_LABEL,p+[0,0,.12],[.2,1,1,1],side.upper()+' SENT')
+        if self.show_target:
+            for side in SIDES:
+                p,r=self.tool(side,self.target)
+                points=[self.target.xanchor[j].copy() for j in self.joints[side]]+[p]
+                for a,b in zip(points,points[1:]):
+                    if np.linalg.norm(a-b)<1e-6:continue
+                    g=add(mujoco.mjtGeom.mjGEOM_CAPSULE,a,[.1,.9,1.,.85])
+                    if g is not None:mujoco.mjv_connector(g,mujoco.mjtGeom.mjGEOM_CAPSULE,.006,a,b)
+                for point in points:add(mujoco.mjtGeom.mjGEOM_SPHERE,point,[.1,.9,1.,1.])
+                for i,color in enumerate(([1,.15,.1,1],[.1,1,.2,1],[.2,.4,1,1])):
+                    g=add(mujoco.mjtGeom.mjGEOM_ARROW,p,color)
+                    if g is not None:mujoco.mjv_connector(g,mujoco.mjtGeom.mjGEOM_ARROW,.005,p,p+.1*r[:,i])
+                add(mujoco.mjtGeom.mjGEOM_LABEL,p+[0,0,.12],[.2,1,1,1],side.upper()+' SENT')
+        if self.show_vr_command:
+            actual={side:self.tool(side,self.actual) for side in SIDES}
+            draw_vr_command(scene,self.vr_commands,actual)
 
     def panel(self,state,now):
         age=state.feedback_age(now)
@@ -167,7 +190,7 @@ class MirrorScene:
         freshness='反馈实时' if 0<=age<=.5 else '反馈过期 · 画面冻结'
         title='离线示例 · ' if self.metadata_demo else '真机同步 · '
         lines=[title+mode, freshness,
-               '灰色模型：编码器反馈姿态','青色骨架 / RGB轴：已下发目标']
+               '灰色模型：编码器反馈姿态','亮色 RGB轴：VR指令；暗色 RGB轴：实际TCP']
         if self.show_target:
             lines += [f"左 TCP 偏差 {self.errors['left']:.1f} mm   右 {self.errors['right']:.1f} mm"]
             for side,label in [('left','左'),('right','右')]:

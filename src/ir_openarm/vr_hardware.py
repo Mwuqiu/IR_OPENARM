@@ -1129,6 +1129,49 @@ class DualHardwareVR:
                 a['motion_block']={'reason':'speed','message':'速度偏高，暂停跟随并保持支撑；停稳后自动恢复。'}
                 self.sim.pause_arm(a,a['motion_block'])
 
+    @staticmethod
+    def _rounded_pose(value):
+        """Return a compact, finite JSON pose for the mirror log."""
+        if value is None:
+            return None
+        try:
+            position, rotation = value
+            position = np.asarray(position, dtype=float)
+            rotation = np.asarray(rotation, dtype=float)
+        except (TypeError, ValueError):
+            return None
+        if position.shape != (3,) or rotation.shape != (3, 3):
+            return None
+        if not np.isfinite(position).all() or not np.isfinite(rotation).all():
+            return None
+        return {
+            'p': [round(float(v), 4) for v in position],
+            'r': [round(float(v), 4) for v in rotation.ravel()],
+        }
+
+    def _vr_command_payload(self):
+        """Snapshot controller intent and filtered target for the read-only mirror.
+
+        The row is deliberately independent of the motor frame: it describes
+        the two poses in the kinematics model's world frame, and is emitted
+        only after the corresponding dual-arm frame was sent successfully.
+        """
+        result = {}
+        for side, arm in self.sim.arms.items():
+            if self.sim.mode != 'vr' or not arm.get('engaged'):
+                result[side] = None
+                continue
+            intent = self._rounded_pose(arm.get('intent_target'))
+            if intent is None:
+                result[side] = None
+                continue
+            entry = dict(intent)
+            target = self._rounded_pose(arm.get('target'))
+            if target is not None:
+                entry.update(target_p=target['p'], target_r=target['r'])
+            result[side] = entry
+        return result
+
     def reject_invalid_vr_commands(self):
         if self.sim.mode!='vr':return
         for side,a in self.sim.arms.items():
@@ -1356,6 +1399,7 @@ class DualHardwareVR:
             self.event('sample',mode=self.sim.mode,arms=rows,cycle_s=end-now,timing=self.timing,
                 effort_warnings=self.effort_warnings,lift=self.lift_row,
                 tracking=self.sim.trace(),
+                vr_command=self._vr_command_payload(),
                 teleop={side:{'engaged':a['engaged'],'tcp_error_m':a['error_m'],'rotation_error_rad':a['error_rad']} for side,a in self.sim.arms.items()})
         except HardwareStop:
             self.disable('web disable')

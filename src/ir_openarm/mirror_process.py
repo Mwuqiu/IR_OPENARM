@@ -8,7 +8,10 @@ from .paths import repo_root
 
 
 def model_metadata(sim, grippers=None):
-    return dict(model_path=str(sim.model_path.resolve()),
+    # Both the command pose and feedback TCP are expressed in the MuJoCo
+    # model's world frame. The mirror loads this exact model path, so no
+    # controller/headset-frame conversion belongs in the renderer.
+    return dict(model_path=str(sim.model_path.resolve()), world_frame='model',
         tcp_frames={s:{'position_m':a['tcp_offset'].tolist(),
                        'rotation':a['tcp_rotation'].tolist(),
                        'calibrated':a['tcp_calibrated']} for s,a in sim.arms.items()},

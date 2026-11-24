@@ -12,6 +12,7 @@ import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'sim'))
 from hardware_mirror import LogTail, MirrorState, MirrorScene
+from target_gizmos import draw_vr_command
 from tests import test_vr_hardware as hw
 
 
@@ -120,6 +121,34 @@ class HardwareMirrorTests(unittest.TestCase):
         np.testing.assert_allclose(p,scene.target.xpos[bid]+scene.target.xmat[bid].reshape(3,3)@np.array([.01,.02,-.14]))
         overlay=mujoco.MjvScene(scene.model,maxgeom=100)
         scene.draw(overlay);self.assertGreater(overlay.ngeom,0)
+        scene.update(state,now+1);scene.draw(overlay)
+        self.assertEqual(overlay.ngeom,0)
+
+    def test_vr_command_helper_draws_two_frames_per_side(self):
+        b=self.helper.enabled()
+        sim=b.sim
+        poses={
+            'left': {'p':[.32,.18,.55], 'r':np.eye(3).ravel().tolist()},
+            'right': {'p':[.32,-.18,.55], 'r':np.eye(3).ravel().tolist()},
+        }
+        actual={side:sim.tcp(side) for side in ('left','right')}
+        overlay=mujoco.MjvScene(sim.model,maxgeom=100)
+        draw_vr_command(overlay,poses,actual)
+        # 3 dim axes + 3 bright axes + sphere + label per engaged command.
+        self.assertEqual(overlay.ngeom, 16)
+        self.assertEqual([overlay.geoms[i].label for i in (7, 15)], ['L VR', 'R VR'])
+        np.testing.assert_allclose(overlay.geoms[3].rgba[:3], [1., .16, .12], atol=.01)
+        np.testing.assert_allclose(overlay.geoms[4].rgba[:3], [.15, .95, .3], atol=.01)
+        np.testing.assert_allclose(overlay.geoms[0].rgba[:3], [.4, .064, .048], atol=.01)
+
+    def test_mirror_shows_logged_vr_command_and_hides_stale_frames(self):
+        b=self.helper.enabled();b.action('vr')
+        self.helper.cycle(b,[hw.packet(False),hw.packet(True)])
+        state=MirrorState();state.consume(metadata(b.sim));consume_events(state,b.events)
+        scene=MirrorScene(state.metadata);now=time.monotonic();scene.update(state,now)
+        self.assertTrue(scene.show_vr_command)
+        overlay=mujoco.MjvScene(scene.model,maxgeom=100)
+        scene.draw(overlay);self.assertGreaterEqual(overlay.ngeom,16)
         scene.update(state,now+1);scene.draw(overlay)
         self.assertEqual(overlay.ngeom,0)
 

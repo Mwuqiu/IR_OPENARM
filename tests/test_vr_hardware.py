@@ -145,6 +145,32 @@ class HardwareTests(unittest.TestCase):
         self.assertTrue(b.enabled);self.assertIsNone(b.fault)
         self.assertAlmostEqual(b.last_rows['left']['1']['target_rad'],.02)
 
+    def test_sample_logs_finite_vr_command_only_for_engaged_vr_arms(self):
+        b=self.enabled()
+        self.cycle(b)
+        sample=[event for event in b.events if event['kind']=='sample'][-1]
+        self.assertEqual(sample['vr_command'], {'left':None, 'right':None})
+
+        b.action('vr')
+        self.cycle(b,[packet(False),packet(True)])
+        sample=[event for event in b.events if event['kind']=='sample'][-1]
+        self.assertEqual(set(sample['vr_command']), {'left','right'})
+        for side, pose in sample['vr_command'].items():
+            self.assertIsNotNone(pose)
+            self.assertEqual(len(pose['p']), 3)
+            self.assertEqual(len(pose['r']), 9)
+            self.assertIn('target_p', pose)
+            self.assertIn('target_r', pose)
+            self.assertTrue(np.isfinite(pose['p'] + pose['r'] + pose['target_p'] + pose['target_r']).all())
+            self.assertEqual(pose['p'], [round(float(v), 4) for v in pose['p']])
+        json.dumps(sample, allow_nan=False)
+
+        b.action('gravity')
+        self.cycle(b)
+        sample=[event for event in b.events if event['kind']=='sample'][-1]
+        self.assertEqual(sample['mode'], 'gravity')
+        self.assertEqual(sample['vr_command'], {'left':None, 'right':None})
+
     def test_actual_feedback_is_mirrored_not_physics_stepped(self):
         b=self.enabled();b.sessions['left'].bus.positions[1]=.02
         b.action('hold');b.read(1);b.reset_targets();self.cycle(b)
