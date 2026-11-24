@@ -60,7 +60,8 @@ class BrowserBridge:
         # Plain-HTTP twin for the Quest USB tunnel (adb reverse): 127.0.0.1 is a
         # secure context, so WebXR works without the self-signed certificate the
         # updated Quest browser refuses (https-first falls back and dies).
-        self.http_port = port + 9 if hardware else None
+        # Simulation gets the same twin so practice also runs over USB.
+        self.http_port = port + 9
         if runtime is None:
             from .paths import sim_dir
             base = sim_dir() or Path(__file__).resolve().parent

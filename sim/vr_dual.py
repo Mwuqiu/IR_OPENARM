@@ -85,7 +85,7 @@ def main():
     from mujoco import viewer as mjviewer
     bridge = BrowserBridge(args.host, args.port)
     bridge.start()
-    print(f'Quest 浏览器打开 https://{local_ip()}:{args.port}，确认本地证书，点击进入 VR。', flush=True)
+    print(f'USB：Quest 打开 http://127.0.0.1:{bridge.http_port}/ ；Wi-Fi 备用：https://{local_ip()}:{args.port}（需确认证书）。点击进入 VR。', flush=True)
     if sim.config.get('interaction_mode') == 'continuous':
         print('仅仿真：开始时双手松握静止自动校准一次；握把按住连续跟随，松开保持。A/B/X/Y无动作。仿真角落显示中文状态。', flush=True)
     else:
