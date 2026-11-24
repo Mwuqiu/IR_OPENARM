@@ -17,6 +17,9 @@ class QuestWebXR:
     def __init__(self, port, pairing_code, serial=None, debug_port=9223, tunnel_port=None):
         self.port=port;self.pairing_code=pairing_code;self.serial=serial;self.debug_port=debug_port
         self.tunnel_port=tunnel_port or port+9
+        # Fire the VIEW intent at most once per bridge: every intent spawns a new
+        # browser task, so retrying it restarts the Quest browser in a loop.
+        self.intent_sent=False
 
     async def adb(self,*args):
         # The Developer Hub app was renamed (Quest -> VR); accept either bundle.
@@ -47,7 +50,9 @@ class QuestWebXR:
         try:
             return await self.http('/json/new?'+urllib.parse.quote(url,safe=''),method='PUT')
         except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError):
-            await self.adb('shell','am','start','-a','android.intent.action.VIEW','-d',url)
+            if not self.intent_sent:
+                self.intent_sent=True
+                await self.adb('shell','am','start','-a','android.intent.action.VIEW','-d',url)
             for _ in range(20):
                 await asyncio.sleep(.25)
                 targets=await self.http('/json/list')
