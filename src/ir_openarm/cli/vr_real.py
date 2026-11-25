@@ -79,7 +79,7 @@ def main():
         raw=json.loads(args.lift.read_text())
         lift_config=validate_lift_config(raw)
         lift_port=resolve_identity_port('升降',raw['usb_identity'],list(list_ports.comports()),
-                                        taken={ports[s]['device'] for s in ('left','right')})
+                                        taken={ports[s]['device'] for s in ('left','right')}|{e['device'] for s in ('left','right') for e in ports[s].get('extra',[])})
     stamp=datetime.now(ZoneInfo('Asia/Taipei')).strftime('%Y%m%d_%H%M%S_%f')
     path=logs_dir()/'vr_real'/f'{stamp}_dual_vr.jsonl'
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -104,8 +104,18 @@ def main():
                 config_dir()/'joint_ranges.json',config_dir()/'joint_ranges_right.json',
                 config_dir()/'joint_calibration.json',config_dir()/'joint_calibration_right.json',
                 _sim_dir()/'openarm_v2_teleop.xml',_sim_dir()/'vr_config.json'])})
-        sessions={side:GravityDragSession(stack.enter_context(OpenArmBus(ports[side]['device'],timeout=.08,retries=2,
-            status_poll_interval_s=tracking['status_poll_interval_s'] if tracking else .002)),configs[side]) for side in ('left','right')}
+        def arm_bus(side):
+            def one(device):
+                return OpenArmBus(device,timeout=.08,retries=2,
+                    status_poll_interval_s=tracking['status_poll_interval_s'] if tracking else .002)
+            extra=ports[side].get('extra')
+            if not extra:return one(ports[side]['device'])
+            from ir_openarm.split_bus import SplitBus
+            moved={i for part in extra for i in part['ids']}
+            print(f"{side}: 电机分在{len(extra)+1}个适配器上："+'；'.join(
+                [f"{ports[side]['location']}=ID{sorted(set(range(1,9))-moved)}"]+[f"{part['location']}=ID{part['ids']}" for part in extra]),flush=True)
+            return SplitBus([(one(ports[side]['device']),set(range(1,9))-moved)]+[(one(part['device']),part['ids']) for part in extra])
+        sessions={side:GravityDragSession(stack.enter_context(arm_bus(side)),configs[side]) for side in ('left','right')}
         kinematics=DualArmVR(_sim_dir()/'vr_config.json',task='teleop',start_at_zero=False)
         backend=tracking_backend(sessions,kinematics,c,log,tracking) if tracking else DualHardwareVR(sessions,kinematics,c,log)
         if args.lift:

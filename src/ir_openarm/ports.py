@@ -41,6 +41,26 @@ def resolve_dual_ports(config, ports):
         result[side] = {'device': p.device, **{k: getattr(p, k) for k in keys}}
     if result['left']['device'] == result['right']['device']:
         raise ValueError('左右臂指向同一串口，拒绝连接')
+    taken = {result[side]['device'] for side in result}
+    for side in ('left', 'right'):
+        # Optional: some motor IDs of this arm sit on further adapters (SplitBus).
+        extras = config['arms'][side].get('extra') or []
+        claimed = set()
+        parts = []
+        for k, extra in enumerate(extras):
+            ids = extra.get('ids')
+            if (not isinstance(ids, list) or not ids
+                    or any(type(i) is not int or not 1 <= i <= 8 for i in ids) or len(set(ids)) != len(ids) or claimed & set(ids)):
+                raise ValueError(f'{side}: extra[{k}].ids 必须是互不重复的电机ID(1–8)列表')
+            claimed |= set(ids)
+            port = resolve_identity_port(f'{side} extra[{k}]', {**extra, 'serial_number': extra.get('serial_number')},
+                                         ports, taken=taken)
+            taken.add(port['device'])
+            parts.append({**port, 'ids': sorted(ids)})
+        if parts:
+            if len(claimed) == 8:
+                raise ValueError(f'{side}: 主适配器上没有剩余电机')
+            result[side]['extra'] = parts
     return result
 
 
