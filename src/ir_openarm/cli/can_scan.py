@@ -16,16 +16,25 @@ from ..vendor.damiao.DM_CAN import MotorControl
 from ._common import entry
 
 BAUD = 921600
-EXPECTED = {'左臂': range(1, 9), '右臂': range(1, 9), '升降': (1,)}
+DEFAULT = {'左臂': range(1, 9), '右臂': range(1, 9), '升降': (1,)}
+EXPECTED = dict(DEFAULT)
 
 
 def roles():
     """USB location -> 设备名，取自当前配置。"""
     out = {}
+    EXPECTED.clear()
+    EXPECTED.update(DEFAULT)
     try:
         arms = json.loads((config_dir()/'dual_arm_ports.json').read_text())['arms']
         out[arms['left']['location']] = '左臂'
         out[arms['right']['location']] = '右臂'
+        for side, name in (('left', '左臂'), ('right', '右臂')):
+            for extra in arms[side].get('extra') or []:   # arm split over several adapters
+                moved = set(extra['ids'])
+                out[extra['location']] = name+'分路'
+                EXPECTED[name+'分路'] = moved
+                EXPECTED[name] = set(EXPECTED[name])-moved
     except (OSError, KeyError, ValueError):
         pass
     try:
@@ -61,6 +70,9 @@ def scan():
     for location in sorted(set(known) | set(ports)):
         name = known.get(location, '未登记')
         want = set(EXPECTED.get(name, range(1, 9)))
+        if location not in ports and name == '升降':
+            lines.append(f'– {name:<3} {location}  未接（不影响手臂；本次不能用升降）')
+            continue
         if location not in ports:
             lines.append(f'✗ {name:<3} {location}  适配器不在（USB 未插或 Hub 掉口）')
             ok = False
@@ -73,7 +85,7 @@ def scan():
             continue
         missing = sorted(want-found)
         extra = sorted(found-want)
-        mark = '✓' if not missing and name != '未登记' else '✗'
+        mark = '✓' if not missing and not extra and name != '未登记' else '✗'
         ok = ok and mark == '✓'
         text = '全部应答' if not missing else ('全部无应答' if not found & want else
                f'应答 {",".join(map(str, sorted(found & want)))}；缺 {",".join(map(str, missing))}')
