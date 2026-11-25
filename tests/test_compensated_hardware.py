@@ -38,6 +38,16 @@ class CompensatedHardwareTests(unittest.TestCase):
             self.assertEqual(row['wire_target_velocity_motor_rad_s'],0.)
             self.assertNotEqual(row['velocity_transfer_nm'],0.)
 
+    def test_strong_route_keeps_full_torque_cap(self):
+        b=self.enabled()
+        HardwareTests().cycle(b)
+        self.assertEqual(b.last_rows['right']['1']['torque_limit_nm'],b.sessions['right'].config['torque_limit_nm'][0])
+        b.route={'strong_pd':True};b.route_run={'raw':True}
+        with patch.object(b,'advance_raw_replay'):HardwareTests().cycle(b)
+        for side in ('left','right'):
+            self.assertEqual([b.last_rows[side][str(i)]['torque_limit_nm'] for i in (1,2,3,4,5,7)],
+                             [b.STRONG_CAP[i-1] for i in (1,2,3,4,5,7)])
+
     def test_velocity_transfer_saturates_combined_effort_without_disabling(self):
         b=self.transfer_backend()
         for s in b.sessions.values():s.config['torque_limit_nm']=[.00001]*7

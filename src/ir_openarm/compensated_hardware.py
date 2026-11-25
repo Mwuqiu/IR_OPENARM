@@ -61,7 +61,11 @@ class CompensatedHardwareVR(DualHardwareVR):
                 ff+=velocity_extra
                 wire_velocity=0.
                 pd=kp*(row['target_rad']-row['q_rad'])+kd*(zero*direction-row['dq_rad_s'])
-            total=ff+pd;cap=self.sessions[side].config['torque_limit_nm'][i-1]
+            total=ff+pd
+            # Full-torque modes keep their own cap; re-saturating at the normal limit here
+            # silently halved a strong replay (J1 stalled at 20 Nm, 2026-11-25).
+            strong=self.strong or (self.route_run and self.route and self.route.get('strong_pd'))
+            cap=self.STRONG_CAP[i-1] if strong else self.sessions[side].config['torque_limit_nm'][i-1]
             base_saturated=row.get('torque_saturated',False)
             base_requested=row.get('requested_estimate_nm')
             kp,kd,ff,pd,limited=saturate(kp,kd,ff,pd,cap)
