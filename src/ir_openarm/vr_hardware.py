@@ -373,7 +373,7 @@ class DualHardwareVR:
                         last = int(state[k])
         return {'schema': 2, 'sync': True, 'name': 'replay', 'direction': 'replay',
                  'paths': {sd: paths[sd].tolist() for sd in SIDES}, 'events': ev,
-                 'start_grip': g0, 'end_mode': 'gravity', 'strong_pd': False, 'source': 'live_record'}
+                 'start_grip': g0, 'end_mode': 'gravity', 'strong_pd': True, 'source': 'live_record'}
 
     def _replay_with_approach(self, route):
         """Prefix each arm's path with a straight joint-space move from where the arm is
@@ -535,6 +535,56 @@ class DualHardwareVR:
                 _,sd,goal=plan['stops'][run['seg']]
                 run['goal'][sd]=goal;run['seg']+=1
                 run['stage']='grip';run['stage_start']=now;run['grip_track']={};run['stall_logged']={}
+
+    RAW_SPEED_CAP=math.radians(60.)   # replay-only ceiling; the recorded drag peaked near 28 deg/s
+    RAW_APPROACH_S_PER_RAD=4.         # approach to the recorded start: slow, smooth
+
+    def _start_raw_replay(self,raw,now):
+        """Replay the untouched drag: recorded time base, joints and gripper angle."""
+        t=np.array(raw['t'],dtype=float)
+        Q={sd:np.array(raw[sd],dtype=float) for sd in SIDES}
+        if len(t)<2 or any(Q[sd].shape!=(len(t),7) or not np.isfinite(Q[sd]).all() for sd in SIDES):
+            raise ValueError('原始录制数据无效')
+        G={sd:(np.array(raw[sd+'_grip'],dtype=float) if (sd+'_grip') in raw else None) for sd in SIDES}
+        active=np.array([i not in self.passive_joints for i in IDS])
+        cur={sd:np.array([self.frames[sd][i]['q_rad'] for i in IDS],dtype=float) for sd in SIDES}
+        gap={sd:float(np.abs(cur[sd]-Q[sd][0])[active].max()) for sd in SIDES}
+        if max(gap.values())>self.ROUTE_APPROACH_MAX:
+            raise ValueError(f'离录制起点 {math.degrees(max(gap.values())):.0f}°，超过 {math.degrees(self.ROUTE_APPROACH_MAX):.0f}°；请先拖到起点附近')
+        T_app=max(1.5,self.RAW_APPROACH_S_PER_RAD*max(gap.values()))
+        self.route={'name':'raw_replay','sync':True,'raw':True,'strong_pd':True,'lift_raw':None,'lift_tol':float('inf')}
+        self.route_run={'raw':True,'sync':True,'t':t,'Q':Q,'G':G,'cur0':cur,'T_app':T_app,'start':now,
+                        'range':{sd:(np.minimum(np.array([self.sessions[sd].model[i].lower_rad for i in IDS]),Q[sd].min(axis=0)),
+                                     np.maximum(np.array([self.sessions[sd].model[i].upper_rad for i in IDS]),Q[sd].max(axis=0))) for sd in SIDES}}
+        if self.grippers:
+            g=self.STRONG_GRIP
+            self.grippers.strong={'kp':g['kp'],'kd':g['kd'],'budget':g['budget']}
+        return gap
+
+    def advance_raw_replay(self,now):
+        run=self.route_run;t=now-run['start'];Ta=run['T_app'];rt=run['t']
+        self.sim.mode='moving_route'
+        for sd,a in self.sim.arms.items():
+            Q=run['Q'][sd]
+            if t<Ta:
+                u=t/Ta;h=10*u**3-15*u**4+6*u**5;dh=(30*u**2-60*u**3+30*u**4)/Ta
+                q=run['cur0'][sd]+h*(Q[0]-run['cur0'][sd]);dq=dh*(Q[0]-run['cur0'][sd])
+                gsd=run['G'][sd][0] if run['G'][sd] is not None else None
+            else:
+                tr=min(t-Ta,float(rt[-1]))
+                q=np.array([np.interp(tr,rt,Q[:,j]) for j in range(7)])
+                k=int(np.clip(np.searchsorted(rt,tr,side='right')-1,0,len(rt)-2))
+                dq=(Q[k+1]-Q[k])/max(rt[k+1]-rt[k],1e-6)
+                gsd=float(np.interp(tr,rt,run['G'][sd])) if run['G'][sd] is not None else None
+            a['command']=q;a['velocity']=dq
+            if self.grippers and gsd is not None:self.grippers.route_goal[sd]='closed';self.grippers.route_angle[sd]=gsd
+        if t>=Ta+float(rt[-1])+.5:
+            self.route_run=None;self.sim.mode='gravity'
+            for a in self.sim.arms.values():a['velocity'][:]=0.
+            if self.grippers:self.grippers.capture()
+            self.last_action={'id':None,'action':'route','ok':True,'message':'原样回放完毕：已进入重力补偿'}
+            self.event('route_done',name='raw_replay',duration_s=t)
+            print(self.last_action['message'],flush=True)
 
     def _route_phase(self,side,q,grip):
         active=np.array([i not in self.passive_joints for i in IDS])
@@ -915,6 +965,12 @@ class DualHardwareVR:
                 self.recording=None
                 if len(frames)<10:raise ValueError(f'录制帧数太少（{len(frames)}），至少需要0.3秒')
                 self.last_recording=self._build_replay_route(frames)
+                # keep the untouched drag (time, joints, gripper angle) so replay can reproduce it as recorded
+                raw={'t':[round(f['t']-frames[0]['t'],4) for f in frames]}
+                for sd in SIDES:
+                    raw[sd]=[f[sd] for f in frames]
+                    if all(sd+'_grip' in f for f in frames):raw[sd+'_grip']=[f[sd+'_grip'] for f in frames]
+                self.last_recording['raw']=raw
                 # persist to disk so it survives restarts
                 from datetime import datetime;from zoneinfo import ZoneInfo
                 from .paths import config_dir
@@ -934,16 +990,24 @@ class DualHardwareVR:
                            for i,r in f.items() if i not in self.passive_joints):
                     raise ValueError('请先保持，待双臂停稳后再执行回放')
                 route=self.last_recording
-                err={sd:float(np.max(np.abs(np.array([self.frames[sd][i]['q_rad'] for i in IDS if i not in self.passive_joints])
-                     -np.array([route['paths'][sd][0][i-1] for i in IDS if i not in self.passive_joints])))) for sd in SIDES}
-                self._load_sync_route(self._replay_with_approach(route))
-                self.reset_targets()
-                self.start_sync_route(now,back=False)
-                self.sim.mode='moving_route'
-                self.event('replay_start',start_error_deg={k:math.degrees(v) for k,v in err.items()},
-                           strong_pd=bool(self.route.get('strong_pd')))
-                print('开始回放（'+('全力矩' if self.route.get('strong_pd') else '普通刚度、平滑轨迹')+'）：先平滑移到录制起点'
-                      +f"（左 {math.degrees(err['left']):.0f}°、右 {math.degrees(err['right']):.0f}°）…",flush=True)
+                if route.get('raw'):
+                    self.reset_targets()
+                    err=self._start_raw_replay(route['raw'],now)
+                    self.sim.mode='moving_route'
+                    self.event('replay_start',start_error_deg={k:math.degrees(v) for k,v in err.items()},strong_pd=True,raw=True)
+                    print('开始原样回放（全力矩、按录制时间逐帧）：先平滑移到录制起点'
+                          +f"（左 {math.degrees(err['left']):.0f}°、右 {math.degrees(err['right']):.0f}°）…",flush=True)
+                else:
+                    err={sd:float(np.max(np.abs(np.array([self.frames[sd][i]['q_rad'] for i in IDS if i not in self.passive_joints])
+                         -np.array([route['paths'][sd][0][i-1] for i in IDS if i not in self.passive_joints])))) for sd in SIDES}
+                    self._load_sync_route(self._replay_with_approach(route))
+                    self.reset_targets()
+                    self.start_sync_route(now,back=False)
+                    self.sim.mode='moving_route'
+                    self.event('replay_start',start_error_deg={k:math.degrees(v) for k,v in err.items()},
+                               strong_pd=bool(self.route.get('strong_pd')))
+                    print('开始回放（'+('全力矩' if self.route.get('strong_pd') else '普通刚度、平滑轨迹')+'）：先平滑移到录制起点'
+                          +f"（左 {math.degrees(err['left']):.0f}°、右 {math.degrees(err['right']):.0f}°）…",flush=True)
             elif action=='jog':
                 if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
                     raise ValueError('请等待力矩/位置刚度渐入完成')
@@ -1121,11 +1185,13 @@ class DualHardwareVR:
                     if self.sim.mode=='vr':   # clamp at the limit, keep running
                         lo=min(lo,self.previous[side][i-1]);hi=max(hi,self.previous[side][i-1])
                     q=float(np.clip(q,lo,hi))
-            v=float(np.clip(v,-self.config['target_speed_rad_s'],self.config['target_speed_rad_s']))
+            # Raw replay reproduces the recorded hand speed, so its own cap applies instead.
+            speed_cap=self.RAW_SPEED_CAP if (self.route_run and self.route_run.get('raw')) else self.config['target_speed_rad_s']
+            v=float(np.clip(v,-speed_cap,speed_cap))
             # Clamp-at-limit policy (operator, 2026-11-15): rate-limit the
             # step, leash the tracking error to its limit around the MEASURED
             # pose, and record overspeed -- instead of tripping to a stop.
-            step_cap=max(.001,self.config['target_speed_rad_s']*dt*1.05)
+            step_cap=max(.001,speed_cap*dt*1.05)
             q=float(np.clip(q,self.previous[side][i-1]-step_cap,self.previous[side][i-1]+step_cap))
             leash=self.config['tracking_error_rad']
             route_strong=self.route_run and self.route.get('strong_pd')
@@ -1341,7 +1407,8 @@ class DualHardwareVR:
                         self.event('transition_not_settled',**self.motion_inhibit)
                         print(self.motion_inhibit['message'],flush=True)
             elif self.route_run:
-                if self.route_run.get('sync'):self.advance_sync_route(now)
+                if self.route_run.get('raw'):self.advance_raw_replay(now)
+                elif self.route_run.get('sync'):self.advance_sync_route(now)
                 else:self.advance_route(now)
             elif self.sim.mode=='vr':self.sim.update(now,dt)
             self.reject_invalid_vr_commands()

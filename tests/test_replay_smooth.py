@@ -29,11 +29,11 @@ class ReplaySmoothTests(unittest.TestCase):
             f['right']=q.tolist();out.append(f)
         return out
 
-    def test_recording_is_smoothed_and_not_strong(self):
+    def test_recording_is_smoothed_and_strong(self):
         b=self.enabled()
         rough=b._build_replay_route(self.frames(b,noise=math.radians(.4)))
         clean=b._build_replay_route(self.frames(b))
-        self.assertFalse(rough['strong_pd'])
+        self.assertTrue(rough['strong_pd'])
         P=np.array(rough['paths']['right']);C=np.array(clean['paths']['right'])
         # endpoints are kept exactly where the drag started and ended (up to the time filter)
         self.assertLess(np.abs(P[0]-C[0]).max(),math.radians(1.))
@@ -59,7 +59,7 @@ class ReplaySmoothTests(unittest.TestCase):
         self.assertLess(np.abs(Q[0]-start).max(),math.radians(.5))          # starts where the arm is
         self.assertLessEqual(np.abs(np.diff(Q,axis=0)).max(),math.radians(1.5))
         self.assertLess(np.abs(b.route_run['offset']['right']).max(),math.radians(.5))
-        self.assertFalse(b.route.get('strong_pd'))
+        self.assertTrue(b.route.get('strong_pd'))
 
     def test_j6_is_driven_when_not_passive(self):
         b=self.enabled(passive=False)

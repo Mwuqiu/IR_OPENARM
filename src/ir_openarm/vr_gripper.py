@@ -55,6 +55,7 @@ class VRGrippers:
         self.feedback_over_budget={side:False for side in SIDES}
         self.settings=dict(DEFAULTS)
         self.strong=None     # {'kp','kd','budget'}: strength test, wide limits, no stall/lag pauses
+        self.route_angle={side:None for side in SIDES}   # raw replay: recorded gripper angle to follow
         self.route_goal={side:None for side in SIDES}   # 'open'/'closed' while a taught route drives the gripper
         self.missing={}                       # side -> monotonic time feedback first went missing
         self.lost={side:False for side in SIDES}
@@ -134,6 +135,7 @@ class VRGrippers:
             self.stalled_s[side]=0.;self.progress_q[side]=row['angle_rad']
             self.contact_hold[side]=False
             self.route_goal[side]=None
+            self.route_angle[side]=None
         self.strong=None
 
     def prepare(self,side,mode,arm,dt,ramp):
@@ -178,6 +180,9 @@ class VRGrippers:
             # No fresh clutch or UI mode switch: keep the last command, no reopen.
             self.armed[side]=False
             self.activated[side]=False
+        if routed and self.route_angle[side] is not None:
+            goal=self.route_angle[side]   # raw replay: follow the recorded angle itself
+            self.armed[side]=True;self.activated[side]=True
         error=goal-old
         v=math.copysign(min(c['speed_rad_s'],abs(error)/dt,math.sqrt(2*c['accel_rad_s2']*abs(error))),error)
         previous_v=self.velocity[side]
