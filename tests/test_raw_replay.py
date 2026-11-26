@@ -34,11 +34,11 @@ class RawReplayTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):b.action('replay')
         return b
 
-    def test_replay_prefers_raw_and_is_strong(self):
+    def test_replay_prefers_raw_and_uses_normal_gains(self):
         b=self.started()
         self.assertTrue(b.last_action['ok'],b.last_action)
         self.assertTrue(b.route_run['raw'])
-        self.assertTrue(b.route.get('strong_pd'))
+        self.assertFalse(b.route.get('strong_pd'))
         self.assertEqual(b.sim.mode,'moving_route')
 
     def test_follows_recorded_time_base_unsmoothed(self):

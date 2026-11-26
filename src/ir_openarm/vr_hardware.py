@@ -373,7 +373,7 @@ class DualHardwareVR:
                         last = int(state[k])
         return {'schema': 2, 'sync': True, 'name': 'replay', 'direction': 'replay',
                  'paths': {sd: paths[sd].tolist() for sd in SIDES}, 'events': ev,
-                 'start_grip': g0, 'end_mode': 'gravity', 'strong_pd': True, 'source': 'live_record'}
+                 'start_grip': g0, 'end_mode': 'gravity', 'strong_pd': False, 'source': 'live_record'}
 
     def _replay_with_approach(self, route):
         """Prefix each arm's path with a straight joint-space move from where the arm is
@@ -552,12 +552,12 @@ class DualHardwareVR:
         if max(gap.values())>self.ROUTE_APPROACH_MAX:
             raise ValueError(f'离录制起点 {math.degrees(max(gap.values())):.0f}°，超过 {math.degrees(self.ROUTE_APPROACH_MAX):.0f}°；请先拖到起点附近')
         T_app=max(1.5,self.RAW_APPROACH_S_PER_RAD*max(gap.values()))
-        self.route={'name':'raw_replay','sync':True,'raw':True,'strong_pd':True,'lift_raw':None,'lift_tol':float('inf')}
+        self.route={'name':'raw_replay','sync':True,'raw':True,'strong_pd':False,'lift_raw':None,'lift_tol':float('inf')}
         self.route_run={'raw':True,'sync':True,'t':t,'Q':Q,'G':G,'cur0':cur,'T_app':T_app,'start':now,
                         'range':{sd:(np.minimum(np.array([self.sessions[sd].model[i].lower_rad for i in IDS]),Q[sd].min(axis=0)),
                                      np.maximum(np.array([self.sessions[sd].model[i].upper_rad for i in IDS]),Q[sd].max(axis=0))) for sd in SIDES}}
         if self.grippers:
-            g=self.STRONG_GRIP
+            g=dict(self.ROUTE_GRIP,budget=self.route_grip_nm)
             self.grippers.strong={'kp':g['kp'],'kd':g['kd'],'budget':g['budget']}
         return gap
 
@@ -994,8 +994,8 @@ class DualHardwareVR:
                     self.reset_targets()
                     err=self._start_raw_replay(route['raw'],now)
                     self.sim.mode='moving_route'
-                    self.event('replay_start',start_error_deg={k:math.degrees(v) for k,v in err.items()},strong_pd=True,raw=True)
-                    print('开始原样回放（全力矩、按录制时间逐帧）：先平滑移到录制起点'
+                    self.event('replay_start',start_error_deg={k:math.degrees(v) for k,v in err.items()},strong_pd=False,raw=True)
+                    print('开始原样回放（普通刚度、按录制时间逐帧）：先平滑移到录制起点'
                           +f"（左 {math.degrees(err['left']):.0f}°、右 {math.degrees(err['right']):.0f}°）…",flush=True)
                 else:
                     err={sd:float(np.max(np.abs(np.array([self.frames[sd][i]['q_rad'] for i in IDS if i not in self.passive_joints])
