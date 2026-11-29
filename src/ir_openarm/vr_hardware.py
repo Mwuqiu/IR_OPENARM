@@ -537,6 +537,7 @@ class DualHardwareVR:
                 run['stage']='grip';run['stage_start']=now;run['grip_track']={};run['stall_logged']={}
 
     raw_replay_strong=False           # set by --replay-strong: raw replay with full-torque gains
+    RECORD_MAX_S=30.   # a drag recording stops and saves itself after this many seconds
     RAW_SPEED_CAP=math.radians(60.)   # replay-only ceiling; the recorded drag peaked near 28 deg/s
     RAW_APPROACH_S_PER_RAD=4.         # approach to the recorded start: slow, smooth
 
@@ -768,6 +769,34 @@ class DualHardwareVR:
             self.event('strong_expired',limit_s=self.STRONG_LIMIT_S,peak_tau=peak)
             print(msg,flush=True)
 
+    def _finish_recording(self,auto=False):
+        """Close the running drag recording, build the replay route and persist it (manual stop and the 30 s auto-stop share this)."""
+        if self.recording is None:raise ValueError('当前没有在录制')
+        frames=self.recording['frames']
+        self.recording=None
+        if len(frames)<10:raise ValueError(f'录制帧数太少（{len(frames)}），至少需要0.3秒')
+        self.last_recording=self._build_replay_route(frames)
+        # keep the untouched drag (time, joints, gripper angle) so replay can reproduce it as recorded
+        raw={'t':[round(f['t']-frames[0]['t'],4) for f in frames]}
+        for sd in SIDES:
+            raw[sd]=[f[sd] for f in frames]
+            if all(sd+'_grip' in f for f in frames):raw[sd+'_grip']=[f[sd+'_grip'] for f in frames]
+        self.last_recording['raw']=raw
+        # persist to disk so it survives restarts
+        from datetime import datetime;from zoneinfo import ZoneInfo
+        from .paths import config_dir
+        stamp=datetime.now(ZoneInfo('Asia/Taipei')).strftime('%Y%m%d_%H%M%S')
+        out_path=config_dir()/'routes'/f'replay_{stamp}.json'
+        out_path.parent.mkdir(parents=True,exist_ok=True)
+        import json as _json
+        out_path.write_text(_json.dumps(self.last_recording,indent=1,ensure_ascii=False))
+        dur=frames[-1]['t']-frames[0]['t']
+        self.event('record_stop',n_frames=len(frames),duration_s=dur,saved=str(out_path),auto=bool(auto))
+        head=f'录制已满 {self.RECORD_MAX_S:.0f} 秒，自动停止并保存：' if auto else '录制完成：'
+        msg=f'{head}{len(frames)} 帧，{dur:.1f} 秒。已存 {out_path.name}，可以 replay。'
+        print(msg,flush=True)
+        return msg
+
     def reset_targets(self):
         self.strong=None
         if self.grippers:self.grippers.strong=None
@@ -967,28 +996,7 @@ class DualHardwareVR:
                 self.event('record_start')
                 print('开始录制拖动轨迹…（结束请发 record_stop）',flush=True)
             elif action=='record_stop':
-                if self.recording is None:raise ValueError('当前没有在录制')
-                frames=self.recording['frames']
-                self.recording=None
-                if len(frames)<10:raise ValueError(f'录制帧数太少（{len(frames)}），至少需要0.3秒')
-                self.last_recording=self._build_replay_route(frames)
-                # keep the untouched drag (time, joints, gripper angle) so replay can reproduce it as recorded
-                raw={'t':[round(f['t']-frames[0]['t'],4) for f in frames]}
-                for sd in SIDES:
-                    raw[sd]=[f[sd] for f in frames]
-                    if all(sd+'_grip' in f for f in frames):raw[sd+'_grip']=[f[sd+'_grip'] for f in frames]
-                self.last_recording['raw']=raw
-                # persist to disk so it survives restarts
-                from datetime import datetime;from zoneinfo import ZoneInfo
-                from .paths import config_dir
-                stamp=datetime.now(ZoneInfo('Asia/Taipei')).strftime('%Y%m%d_%H%M%S')
-                out_path=config_dir()/'routes'/f'replay_{stamp}.json'
-                out_path.parent.mkdir(parents=True,exist_ok=True)
-                import json as _json
-                out_path.write_text(_json.dumps(self.last_recording,indent=1,ensure_ascii=False))
-                dur=frames[-1]['t']-frames[0]['t']
-                self.event('record_stop',n_frames=len(frames),duration_s=dur,saved=str(out_path))
-                print(f'录制完成：{len(frames)} 帧，{dur:.1f} 秒。已存 {out_path.name}，可以 replay。',flush=True)
+                self._finish_recording()
             elif action=='replay':
                 if self.last_recording is None:raise ValueError('没有已录制的轨迹，请先 record')
                 if now-self.enable_time<self.config['ramp_s'] or now-self.position_ramp<self.config['ramp_s']:
@@ -1428,6 +1436,13 @@ class DualHardwareVR:
                     if self.grippers and self.grippers.rows.get(sd):
                         snap[sd+'_grip']=float(self.grippers.rows[sd]['angle_rad'])
                 self.recording['frames'].append(snap)
+            if self.recording is not None and now-self.recording['start']>=self.RECORD_MAX_S:
+                try:
+                    msg=self._finish_recording(auto=True)
+                    self.last_action={'id':None,'action':'record_stop','ok':True,'message':msg}
+                except Exception as exc:
+                    self.last_action={'id':None,'action':'record_stop','ok':False,'message':f'自动停止录制失败：{exc}'}
+                    print(self.last_action['message'],flush=True)
             pending,rows={},{}
             for side in SIDES:
                 if self.sim.mode=='gravity':
