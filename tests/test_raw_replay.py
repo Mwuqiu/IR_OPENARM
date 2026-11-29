@@ -53,12 +53,13 @@ class RawReplayTests(unittest.TestCase):
         vel=(Q[k+1]-Q[k])/(t[k+1]-t[k])
         self.assertLess(np.abs(np.array(b.sim.arms['right']['velocity'])-vel).max(),1e-6)
 
-    def test_finishes_into_gravity(self):
+    def test_finishes_into_strong_hold(self):
         b=self.started();run=b.route_run
         now=time.monotonic();run['start']=now-run['T_app']-float(run['t'][-1])-1.
         with contextlib.redirect_stdout(io.StringIO()):b.advance_raw_replay(now)
         self.assertIsNone(b.route_run)
-        self.assertEqual(b.sim.mode,'gravity')
+        self.assertEqual(b.sim.mode,'strong')
+        self.assertIsNotNone(b.strong)
 
     def test_strong_flag_turns_on_full_torque_replay(self):
         b=self.enabled();b.raw_replay_strong=True;b.action('hold')
@@ -69,6 +70,17 @@ class RawReplayTests(unittest.TestCase):
         self.assertTrue(b.last_action['ok'],b.last_action)
         self.assertTrue(b.route.get('strong_pd'))
         self.assertTrue(b.route_run['raw'])
+
+    def test_strong_hold_keeps_replay_grip_torque_as_floor(self):
+        b=self.started();run=b.route_run
+        if not b.grippers:self.skipTest('no grippers in this fixture')
+        b.grippers.strong={'kp':60.,'kd':2.5,'budget':3.5}
+        now=time.monotonic();run['start']=now-run['T_app']-float(run['t'][-1])-1.
+        with contextlib.redirect_stdout(io.StringIO()):b.advance_raw_replay(now)
+        self.assertEqual(b.strong['grip_floor']['budget'],3.5)
+        b.update_strong(now)
+        self.assertGreaterEqual(b.grippers.strong['budget'],3.5)
+        self.assertGreaterEqual(b.grippers.strong['kp'],60.)
 
 if __name__=='__main__':
     unittest.main()

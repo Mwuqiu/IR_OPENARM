@@ -580,11 +580,14 @@ class DualHardwareVR:
             a['command']=q;a['velocity']=dq
             if self.grippers and gsd is not None:self.grippers.route_goal[sd]='closed';self.grippers.route_angle[sd]=gsd
         if t>=Ta+float(rt[-1])+.5:
-            self.route_run=None;self.sim.mode='gravity'
+            floor=dict(self.grippers.strong) if self.grippers and self.grippers.strong else None
             for a in self.sim.arms.values():a['velocity'][:]=0.
-            if self.grippers:self.grippers.capture()
-            self.last_action={'id':None,'action':'route','ok':True,'message':'原样回放完毕：已进入重力补偿'}
-            self.event('route_done',name='raw_replay',duration_s=t)
+            self.reset_targets()            # freeze at the measured pose, clears route_run
+            self.sim.mode='strong'          # keep holding with torque: the carried object must not drop
+            self.start_strong(now)
+            if floor:self.strong['grip_floor']=floor
+            self.last_action={'id':None,'action':'route','ok':True,'message':'原样回放完毕：保持全力矩（分档渐入），夹爪力矩不低于回放时；要松开请点「保持」'}
+            self.event('route_done',name='raw_replay',duration_s=t,end_mode='strong')
             print(self.last_action['message'],flush=True)
 
     def _route_phase(self,side,q,grip):
@@ -725,6 +728,9 @@ class DualHardwareVR:
             self.grippers.strong={'kp':g['kp']+f*(self.STRONG_GRIP['kp']-g['kp']),
                                   'kd':g['kd']+f*(self.STRONG_GRIP['kd']-g['kd']),
                                   'budget':g['torque_limit_nm']+f*(self.STRONG_GRIP['budget']-g['torque_limit_nm'])}
+            floor=st.get('grip_floor')   # a held object must not lose grip force when a replay hands over to strong hold
+            if floor:
+                for k in ('kp','kd','budget'):self.grippers.strong[k]=max(self.grippers.strong[k],floor[k])
         # oscillation: >=8 dq sign changes (beyond a dead-band) within 1 s on any joint
         bad=None
         for side in SIDES:
