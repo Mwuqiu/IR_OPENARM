@@ -67,7 +67,8 @@ def main():
     from ir_openarm.vr_lift import VRLift, validate_lift_config
     raw = json.loads(args.config.read_text())
     settings = validate_lift_config(raw)
-    port = resolve_identity_port('升降', raw['usb_identity'], list(list_ports.comports()))
+    from ir_openarm.adapter_role import resolve_lift_port
+    port = resolve_lift_port(raw['usb_identity'], json.loads((config_dir() / 'dual_arm_ports.json').read_text()), list(list_ports.comports()))
     out = logs_dir() / 'lift_keyboard' / f'{datetime.now():%Y%m%d_%H%M%S}_kbd.jsonl'
     out.parent.mkdir(parents=True, exist_ok=True)
     stop = threading.Event()

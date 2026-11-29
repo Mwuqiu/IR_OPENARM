@@ -45,3 +45,26 @@ def classify_shared(found):
 
 def detect_shared_role(port, **kw):
     return classify_shared(probe_ids(port, **kw))
+
+
+def resolve_lift_port(lift_identity, ports_config, comports, detect=None):
+    """Port of the lift. The lift may hang on the adapter the right arm's J1/J2 normally use,
+    so the registered lift location is tried first, then each right-arm 'extra' adapter,
+    and that adapter only counts as the lift when ONLY ID 1 answers. Never guesses."""
+    from .ports import resolve_identity_port
+    detect = detect or detect_shared_role
+    try:
+        return resolve_identity_port('升降', lift_identity, comports)
+    except ValueError as first:
+        error = first
+    for extra in (ports_config.get('arms', {}).get('right', {}).get('extra') or []):
+        try:
+            port = resolve_identity_port('升降(共用适配器)', {**extra, 'serial_number': extra.get('serial_number')}, comports)
+        except ValueError:
+            continue
+        role = detect(port['device'])
+        if role == 'lift':
+            return port
+        if role == 'right_split':
+            raise ValueError('共用适配器 %s 上 ID1、ID2 都应答：现在接的是右臂 J1/J2，不是升降' % port['location'])
+    raise ValueError(f'{error}；共用适配器上也没有只应答 ID1 的升降，请检查接线')
