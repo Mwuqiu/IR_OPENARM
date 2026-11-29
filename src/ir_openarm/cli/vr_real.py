@@ -46,6 +46,7 @@ def main():
     p.add_argument('--active-j6',action='store_true',help='本次会话使能并驱动 J6（默认 J6 被动、靠机械限位）；轻载轨迹用，注意 J6 长时间受力会过温')
     p.add_argument('--replay',type=Path,help='载入已录制的回放轨迹文件（config/routes/replay_*.json），启动后可直接点「回放」')
     p.add_argument('--grip-nm',type=float,default=2.5,help='回放/路径闭合夹爪的力矩上限（Nm，默认2.5，最大7=J4310峰值；遥操作扳机仍为0.8）')
+    p.add_argument('--replay-strong',action='store_true',help='原样回放使用全力矩增益，夹爪固定 7 Nm（默认普通刚度，夹爪按 --grip-nm）；负载重时用')
     p.add_argument('--grip-squeeze-deg',type=float,default=4.6,help='回放/路径闭合时越过示教闭合点再往里夹的角度（默认4.6°）')
     p.add_argument('--no-mirror',action='store_true',help='不打开真机反馈/已下发目标的只读仿真窗口')
     args=p.parse_args()
@@ -131,12 +132,16 @@ def main():
                 print('已跳过示教路径升降高度门槛（--route-ignore-lift）')
         if args.replay:
             backend.last_recording=json.loads(args.replay.read_text())
-            backend._load_sync_route(backend.last_recording)   # validate now, not at the button press
+            if not backend.last_recording.get('raw'):   # raw replay follows the recorded frames, not the processed path
+                try:backend._load_sync_route(backend.last_recording)   # validate now, not at the button press
+                except ValueError as exc:print(f'预载轨迹未通过校验（{exc}），不影响启动；可在网页重新录制。',flush=True)
             backend.route=None
             print(f'已载入回放轨迹：{args.replay.name}；保持或重力补偿下点「回放」。',flush=True)
         if not 0.<args.grip_nm<=7.:raise ValueError('--grip-nm 须在 (0, 7] Nm（夹爪 J4310 峰值 7 Nm）')
         if not 0.<=args.grip_squeeze_deg<=15.:raise ValueError('--grip-squeeze-deg 须在 [0, 15]°')
         backend.route_grip_nm=args.grip_nm
+        backend.raw_replay_strong=bool(args.replay_strong)
+        if args.replay_strong:print('原样回放将使用全力矩（夹爪 7 Nm）；--grip-nm 在回放中不起作用。',flush=True)
         if backend.grippers:backend.grippers.squeeze_rad=math.radians(args.grip_squeeze_deg)
         backend.gravity_fallback=True  # position-guard trips fall back to gravity drag, not disable
         backend.preflight()

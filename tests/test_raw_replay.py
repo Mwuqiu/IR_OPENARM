@@ -60,5 +60,15 @@ class RawReplayTests(unittest.TestCase):
         self.assertIsNone(b.route_run)
         self.assertEqual(b.sim.mode,'gravity')
 
+    def test_strong_flag_turns_on_full_torque_replay(self):
+        b=self.enabled();b.raw_replay_strong=True;b.action('hold')
+        for sd in SIDES:
+            for i in range(1,8):b.frames[sd][i]['dq_rad_s']=0.
+        b.last_recording={'raw':self.raw(b)}
+        with contextlib.redirect_stdout(io.StringIO()):b.action('replay')
+        self.assertTrue(b.last_action['ok'],b.last_action)
+        self.assertTrue(b.route.get('strong_pd'))
+        self.assertTrue(b.route_run['raw'])
+
 if __name__=='__main__':
     unittest.main()
