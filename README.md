@@ -36,6 +36,16 @@ docs/                  # 调试与验收文档
 
 ## 常用命令
 
+**实机日常操作见 [`docs/实机操作手册.md`](docs/实机操作手册.md)**（`scan` / `arm` / `lift` / 录制回放 / 全力矩 / USB 适配器角色 / 故障对照）。
+
+```bash
+scan                             # 只读联通检查（三路适配器 + 升降）
+arm                              # 双臂会话，J6 被动
+arm replay | arm j6              # 预载最新录制；j6 = J6 使能
+arm replay strong                # 全力矩回放（夹爪 7 Nm）
+lift | lift hold                 # 键盘调升降 / 保持高度
+```
+
 所有实机入口经 `run_logged` 自动留档到 `logs/terminal/`。
 
 ```bash
